@@ -1,17 +1,19 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using MegaCrit.Sts2.Core.Nodes.Combat;
 using TapTheSpire.Config;
 
 namespace TapTheSpire.Services;
 
 /// <summary>
 /// Applies safe-area insets (left/right margins) to TopBar, RelicInventory,
-/// and combat bottom-UI controls. Prevents UI from being hidden behind
+/// and combat pile buttons. Prevents UI from being hidden behind
 /// notches or curved screen edges on phones / handhelds.
 ///
 /// Uses OffsetLeft / OffsetRight (Shrink mode) on full-width containers,
 /// and simple X position shift (ShiftRight mode) on left-anchored containers.
+/// Combat piles use direct _showPosition/_hidePosition adjustment.
 ///
 /// Never modifies Window.ContentScaleSize — game manages that.
 /// </summary>
@@ -23,8 +25,84 @@ internal static class SafeAreaService
     private static readonly Dictionary<ulong, (float left, float right)> _originalOffsets = new();
     private static readonly Dictionary<ulong, (float left, float right)> _lastApplied = new();
 
+    // Combat pile tracking: original vanilla positions + direction (+1 = shift right, -1 = shift left).
+    // Keyed by Godot InstanceId. Allows live updates when margin slider changes.
+    private static readonly Dictionary<ulong, PileData> _pileData = new();
+
+    private readonly struct PileData
+    {
+        public readonly NCombatCardPile Pile;
+        public readonly Vector2 OrigShow;
+        public readonly Vector2 OrigHide;
+        public readonly float Direction; // +1 = right (draw), -1 = left (discard/exhaust)
+
+        public PileData(NCombatCardPile pile, Vector2 origShow, Vector2 origHide, float direction)
+        {
+            Pile = pile;
+            OrigShow = origShow;
+            OrigHide = origHide;
+            Direction = direction;
+        }
+    }
+
     /// <summary>
-    /// Apply safe-area margins to all known UI containers.
+    /// Called from Harmony postfixes on pile SetAnimInOutPositions.
+    /// Captures vanilla positions and applies current margin.
+    /// direction: +1 for draw pile (shift right), -1 for discard/exhaust (shift left).
+    /// </summary>
+    public static void RegisterPileMargin(NCombatCardPile pile, float direction)
+    {
+        if (pile == null || !GodotObject.IsInstanceValid(pile)) return;
+
+        var id = pile.GetInstanceId();
+        // Capture vanilla positions BEFORE we modify them.
+        _pileData[id] = new PileData(pile, pile._showPosition, pile._hidePosition, direction);
+        ApplyPileMargin(id);
+    }
+
+    private static void ApplyPileMargin(ulong id)
+    {
+        if (!_pileData.TryGetValue(id, out var data)) return;
+        if (!GodotObject.IsInstanceValid(data.Pile)) { _pileData.Remove(id); return; }
+
+        float margin = TapTheSpireConfig.Current.SafeAreaMargin;
+        var offset = new Vector2(data.Direction * margin, 0f);
+
+        if (margin <= 0f)
+        {
+            data.Pile._showPosition = data.OrigShow;
+            data.Pile._hidePosition = data.OrigHide;
+        }
+        else
+        {
+            data.Pile._showPosition = data.OrigShow + offset;
+            data.Pile._hidePosition = data.OrigHide + offset;
+        }
+
+        // Update current Position to match show position (piles are visible during combat).
+        data.Pile.Position = data.Pile._showPosition;
+
+        Log.Debug($"  Pile {data.Pile.Name} margin: dir={data.Direction:+0;-0} show={data.Pile._showPosition} hide={data.Pile._hidePosition}");
+    }
+
+    private static void ApplyAllPileMargins()
+    {
+        var deadIds = new List<ulong>();
+        foreach (var kvp in _pileData)
+        {
+            if (!GodotObject.IsInstanceValid(kvp.Value.Pile))
+            {
+                deadIds.Add(kvp.Key);
+                continue;
+            }
+            ApplyPileMargin(kvp.Key);
+        }
+        foreach (var id in deadIds)
+            _pileData.Remove(id);
+    }
+
+    /// <summary>
+    /// Apply safe-area margins to all known UI containers and combat piles.
     /// Safe to call repeatedly (idempotent).
     /// </summary>
     public static void ApplyAll()
@@ -49,9 +127,8 @@ internal static class SafeAreaService
             Log.Debug($"  RelicInventory applied (ShiftRight). OffsetL={relics.OffsetLeft:F0} OffsetR={relics.OffsetRight:F0}");
         }
 
-        // NOTE: NCombatUi is NOT adjusted here. Its children (EndTurnButton,
-        // CombatPiles) position themselves with viewport-relative absolute coords.
-        // Shifting NCombatUi offsets would break their positioning.
+        // Combat piles — re-apply tracked pile margins for live slider updates.
+        ApplyAllPileMargins();
     }
 
     /// <summary>
@@ -62,6 +139,7 @@ internal static class SafeAreaService
     {
         _originalOffsets.Clear();
         _lastApplied.Clear();
+        _pileData.Clear();
     }
 
     // ── Per-control application ──

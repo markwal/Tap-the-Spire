@@ -16,6 +16,8 @@ internal sealed class TapTheSpireConfig
     public bool EnableArmedCardTint { get; set; } = true;
 
     // --- Scaling ---
+    public bool EnableUiScaling { get; set; } = false;
+    public float UiScale { get; set; } = 1.0f;
     public float CombatCardScale { get; set; } = 1.0f;
     public float CombatCardScaleActive { get; set; } = 1.0f;
     public float SafeAreaMargin { get; set; } = 0.0f;

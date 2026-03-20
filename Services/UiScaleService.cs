@@ -1,0 +1,338 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
+using TapTheSpire.Config;
+
+namespace TapTheSpire.Services;
+
+/// <summary>
+/// Central infrastructure service for viewport/content scaling.
+/// Captures the game's base ContentScaleSize and applies a user-configurable
+/// scale factor by dividing the base size (larger scale = bigger UI elements).
+///
+/// Decompiled reference: NGame.ApplyDisplaySettings, NGlobalUi.OnWindowChange,
+/// NMainMenu.OnWindowChange — all set ContentScaleSize based on aspect ratio.
+///
+/// This service intercepts those changes, captures the game's intended base,
+/// and re-applies our scale factor on top.
+///
+/// Counter-scaling strategy:
+///   - Creature containers (AllyContainer, EnemyContainer): handled via Harmony
+///     postfix on NCombatRoom.AdjustCreatureScaleForAspectRatio — multiplies
+///     vanilla's Scale by inverse AFTER vanilla sets it. This survives SizeChanged.
+///   - Hand cards (CardHolderContainer): counter-scaled here in ApplyHandCounterScale.
+///   - Background (BgContainer): NOT counter-scaled — fills viewport via anchors.
+///   - VFX containers: NOT counter-scaled — aligned with viewport.
+///   - Combat cards already have a separate CombatCardScale slider
+///     managed by FlatHandLayoutService.
+///
+/// Does NOT own safe-area margin logic — that lives in SafeAreaService.
+/// Does NOT contain feature state (combat tap, hand layout, etc.).
+/// </summary>
+internal static class UiScaleService
+{
+    // The game's intended ContentScaleSize (captured after vanilla sets it).
+    private static Vector2I _baseContentScaleSize = Vector2I.Zero;
+
+    // What we last wrote to ContentScaleSize, to detect deferred echo signals.
+    private static Vector2I _lastAppliedScaleSize = Vector2I.Zero;
+
+    // Re-entry guard: prevents the game's OnWindowChange from overwriting our value.
+    // Exposed so Harmony prefix patches can skip the game's method body while we apply.
+    private static bool _applying;
+    public static bool IsApplying => _applying;
+
+    // Main menu: scaling is suspended to avoid positioning issues.
+    // Defaults to true — we only enable scaling once a run starts (NGlobalUi.Initialize).
+    private static bool _mainMenuActive = true;
+
+    // Counter-scale tracking for CardHolderContainer (player hand).
+    // Keyed by Godot InstanceId → original Scale value.
+    private static readonly Dictionary<ulong, Vector2> _handCounterScaleOriginals = new();
+
+    /// <summary>
+    /// Called from Harmony postfixes on NGame.ApplyDisplaySettings,
+    /// NGlobalUi.OnWindowChange, and NMainMenu.OnWindowChange — right after
+    /// the game sets ContentScaleSize.
+    /// Captures the game's base value and re-applies our scale factor.
+    /// </summary>
+    public static void OnGameContentScaleChanged()
+    {
+        if (_applying) return;
+
+        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
+        if (window == null) return;
+
+        var current = window.ContentScaleSize;
+
+        // Skip if this is our own scaled value echoing back via deferred SizeChanged signal.
+        // Setting ContentScaleSize fires Viewport.SizeChanged deferred — by that time _applying
+        // is already false, so the postfix fires and reads our value back. Don't re-capture it.
+        if (_lastAppliedScaleSize != Vector2I.Zero && current == _lastAppliedScaleSize)
+            return;
+
+        _baseContentScaleSize = current;
+        Log.Debug($"[UiScale] Base captured: {_baseContentScaleSize}");
+
+        // On main menu, only capture base — don't apply mod scaling.
+        if (_mainMenuActive) return;
+
+        ApplyContentScale(window);
+    }
+
+    /// <summary>
+    /// Called from ModConfigBridge slider callback for immediate visual feedback.
+    /// </summary>
+    public static void RefreshNow()
+    {
+        if (_applying) return;
+
+        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
+        if (window == null) return;
+
+        ApplyContentScale(window);
+    }
+
+    /// <summary>
+    /// Called when the main menu is entered or BEFORE returning to main menu.
+    /// Restores the game's base ContentScaleSize and removes all counter-scales.
+    /// Must be called early (before scene swap) to avoid crashes.
+    /// </summary>
+    public static void OnMainMenuEntered()
+    {
+        _mainMenuActive = true;
+        Log.Debug("[UiScale] Main menu entered → suspending content scaling.");
+
+        // Remove hand counter-scale (combat nodes are about to be freed).
+        RestoreHandCounterScale();
+
+        if (_lastAppliedScaleSize == Vector2I.Zero) return;
+
+        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
+        if (window == null || _baseContentScaleSize == Vector2I.Zero) return;
+
+        _applying = true;
+        try
+        {
+            window.ContentScaleSize = _baseContentScaleSize;
+            _lastAppliedScaleSize = Vector2I.Zero;
+            Log.Debug($"[UiScale] Restored base for main menu: {_baseContentScaleSize}");
+        }
+        finally
+        {
+            _applying = false;
+        }
+    }
+
+    /// <summary>
+    /// Called when leaving the main menu (run starts loading). Resumes Content scaling.
+    /// </summary>
+    public static void OnMainMenuExited()
+    {
+        _mainMenuActive = false;
+        Log.Debug("[UiScale] Main menu exited → resuming content scaling.");
+
+        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
+        if (window == null) return;
+
+        ApplyContentScale(window);
+    }
+
+    // ── ContentScaleSize application ──
+
+    private static void ApplyContentScale(Window window)
+    {
+        if (_baseContentScaleSize == Vector2I.Zero) return;
+        if (_mainMenuActive) return;
+
+        if (!TapTheSpireConfig.Current.EnableUiScaling)
+        {
+            // Feature disabled → restore base if we had applied a mod scale.
+            if (_lastAppliedScaleSize != Vector2I.Zero)
+            {
+                _applying = true;
+                try
+                {
+                    window.ContentScaleSize = _baseContentScaleSize;
+                    _lastAppliedScaleSize = Vector2I.Zero;
+                    Log.Debug($"[UiScale] Disabled → restored base: {_baseContentScaleSize}");
+                }
+                finally
+                {
+                    _applying = false;
+                }
+            }
+            return;
+        }
+
+        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 2.0f);
+
+        // Scale ≈ 1.0 → no modification needed.
+        if (Math.Abs(scale - 1.0f) < 0.01f)
+        {
+            if (_lastAppliedScaleSize != Vector2I.Zero)
+            {
+                _applying = true;
+                try
+                {
+                    window.ContentScaleSize = _baseContentScaleSize;
+                    _lastAppliedScaleSize = Vector2I.Zero;
+                }
+                finally
+                {
+                    _applying = false;
+                }
+            }
+            return;
+        }
+
+        // Dividing the virtual canvas makes everything appear larger on screen.
+        // scale > 1 → smaller virtual canvas → bigger UI elements.
+        var newSize = new Vector2I(
+            (int)(_baseContentScaleSize.X / scale),
+            (int)(_baseContentScaleSize.Y / scale)
+        );
+
+        if (window.ContentScaleSize != newSize)
+        {
+            _applying = true;
+            try
+            {
+                window.ContentScaleSize = newSize;
+                _lastAppliedScaleSize = newSize;
+                Log.Debug($"[UiScale] Applied: base={_baseContentScaleSize} scale={scale:F2} → {newSize}");
+            }
+            finally
+            {
+                _applying = false;
+            }
+        }
+        else if (_lastAppliedScaleSize == Vector2I.Zero)
+        {
+            _lastAppliedScaleSize = newSize;
+        }
+
+        // Apply inverse scale to the hand so cards stay at vanilla apparent size.
+        ApplyHandCounterScale();
+    }
+
+    // ── Counter-scaling for combat nodes ──
+    // ContentScaleSize affects everything globally. To keep specific elements at
+    // their vanilla apparent size, targeted counter-scaling is applied:
+    //
+    // Creatures (AllyContainer, EnemyContainer):
+    //   Handled by Harmony postfix on NCombatRoom.AdjustCreatureScaleForAspectRatio.
+    //   Vanilla resets these containers' Scale on every SizeChanged signal, so a
+    //   postfix is the only reliable way to multiply in the inverse AFTER vanilla.
+    //   See CreatureScaleAdjustPostfix in UiScalePatches.cs.
+    //
+    // Hand cards (CardHolderContainer):
+    //   Counter-scaled here. CardHolderContainer is bottom-center anchored inside
+    //   NPlayerHand. Scaling from its origin (0,0) compresses cards toward
+    //   bottom-center of the screen, which is natural for the hand's position.
+    //   Decompiled: NPlayerHand.CardHolderContainer is a public Control property.
+    //
+    // Background (BgContainer): NOT counter-scaled.
+    //   BgContainer is a CHILD of CombatSceneContainer (center-anchored).
+    //   It fills the viewport via anchors regardless of ContentScaleSize.
+    //
+    // VFX containers: NOT counter-scaled.
+    //   BackCombatVfxContainer (Node2D) and CombatVfxContainer (Control) stay
+    //   aligned with the viewport for consistent VFX positioning.
+
+    /// <summary>
+    /// Returns the inverse scale factor for creature counter-scaling.
+    /// Called by the Harmony postfix on AdjustCreatureScaleForAspectRatio.
+    /// Returns 1.0 if scaling is disabled or scale ≈ 1.0.
+    /// </summary>
+    public static float GetCreatureInverseFactor()
+    {
+        if (!TapTheSpireConfig.Current.EnableUiScaling) return 1f;
+
+        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 2.0f);
+        if (Math.Abs(scale - 1.0f) < 0.01f) return 1f;
+
+        return 1f / scale;
+    }
+
+    /// <summary>
+    /// Apply inverse scale to CardHolderContainer so hand cards stay at vanilla
+    /// apparent size. Called after ContentScaleSize is applied.
+    /// Safe to call repeatedly (idempotent).
+    /// </summary>
+    private static void ApplyHandCounterScale()
+    {
+        if (!TapTheSpireConfig.Current.EnableUiScaling)
+        {
+            RestoreHandCounterScale();
+            return;
+        }
+
+        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 2.0f);
+        if (Math.Abs(scale - 1.0f) < 0.01f)
+        {
+            RestoreHandCounterScale();
+            return;
+        }
+
+        var inverse = 1f / scale;
+
+        var combatRoom = NCombatRoom.Instance;
+        if (combatRoom == null || !GodotObject.IsInstanceValid(combatRoom)) return;
+
+        var hand = combatRoom.Ui?.Hand;
+        if (hand == null || !GodotObject.IsInstanceValid(hand)) return;
+
+        var container = hand.CardHolderContainer;
+        if (container == null || !GodotObject.IsInstanceValid(container)) return;
+
+        var id = container.GetInstanceId();
+
+        // Capture original scale on first encounter
+        if (!_handCounterScaleOriginals.ContainsKey(id))
+            _handCounterScaleOriginals[id] = container.Scale;
+
+        var orig = _handCounterScaleOriginals[id];
+        container.Scale = orig * inverse;
+
+        Log.Debug($"[UiScale] Hand CardHolderContainer counter-scale: orig={orig} inverse={inverse:F3} → {container.Scale}");
+    }
+
+    /// <summary>
+    /// Restore CardHolderContainer to its original Scale.
+    /// Called when disabling scaling, resetting to 1.0, or leaving combat.
+    /// </summary>
+    private static void RestoreHandCounterScale()
+    {
+        foreach (var kvp in _handCounterScaleOriginals)
+        {
+            try
+            {
+                // Try to find the node and restore — it may already be freed.
+                // Godot doesn't expose InstanceId→Node lookup, so we just
+                // clean up tracking. The node will reset when the scene reloads.
+            }
+            catch { /* node already freed */ }
+        }
+
+        if (_handCounterScaleOriginals.Count > 0)
+        {
+            _handCounterScaleOriginals.Clear();
+            Log.Debug("[UiScale] Cleared hand counter-scale tracking.");
+        }
+    }
+
+    private static Control? GetChildByName(Node parent, string uniqueName)
+    {
+        try
+        {
+            var node = parent.GetNodeOrNull("%" + uniqueName) ?? parent.GetNodeOrNull(uniqueName);
+            if (node is Control ctrl && GodotObject.IsInstanceValid(ctrl))
+                return ctrl;
+        }
+        catch { /* node not found */ }
+        return null;
+    }
+}

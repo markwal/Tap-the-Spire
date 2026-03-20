@@ -109,6 +109,14 @@ internal static class ModConfigBridge
 
                 MakeSeparator("sep_1"),
                 MakeHeader("header_layout", "Layout"),
+                MakeToggle(
+                    "enable_ui_scaling",
+                    "UI Scaling",
+                    TapTheSpireConfig.Current.EnableUiScaling,
+                    value => { TapTheSpireConfig.Current.EnableUiScaling = value; UiScaleService.RefreshNow(); }),
+                MakeSlider("ui_scale", "UI Scale",
+                    TapTheSpireConfig.Current.UiScale, 0.5f, 2.0f, 0.05f, "F2",
+                    v => { TapTheSpireConfig.Current.UiScale = v; UiScaleService.RefreshNow(); }),
                 MakeSlider("safe_area_margin", "Safe Area Margin",
                     TapTheSpireConfig.Current.SafeAreaMargin, 0.0f, 120.0f, 2.0f, "F0",
                     v => { TapTheSpireConfig.Current.SafeAreaMargin = v; SafeAreaService.ApplyAll(); }),
@@ -159,6 +167,10 @@ internal static class ModConfigBridge
             v => TapTheSpireConfig.Current.CombatCardScale = v);
         Apply("combat_card_scale_active", TapTheSpireConfig.Current.CombatCardScaleActive,
             v => TapTheSpireConfig.Current.CombatCardScaleActive = v);
+        Apply("enable_ui_scaling", TapTheSpireConfig.Current.EnableUiScaling,
+            v => TapTheSpireConfig.Current.EnableUiScaling = v);
+        Apply("ui_scale", TapTheSpireConfig.Current.UiScale,
+            v => TapTheSpireConfig.Current.UiScale = v);
         Apply("safe_area_margin", TapTheSpireConfig.Current.SafeAreaMargin,
             v => TapTheSpireConfig.Current.SafeAreaMargin = v);
         Apply("enable_double_tap_confirm", TapTheSpireConfig.Current.EnableDoubleTapConfirm,
