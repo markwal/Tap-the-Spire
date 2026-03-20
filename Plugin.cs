@@ -2,16 +2,16 @@ using System;
 using System.Reflection;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Modding;
-using TapASpire.Config;
-using TapASpire.Services;
+using TapTheSpire.Config;
+using TapTheSpire.Services;
 
-namespace TapASpire;
+namespace TapTheSpire;
 
 [ModInitializer(nameof(Initialize))]
 public static class Plugin
 {
-    public const string ModId = "TapASpire";
-    private const string HarmonyId = "pascal.tapaspire";
+    public const string ModId = "TapTheSpire";
+    private const string HarmonyId = "pascal.tapthespire";
     private static Harmony? _harmony;
     private static bool _initialized;
 
@@ -21,8 +21,8 @@ public static class Plugin
             return;
         _initialized = true;
 
-        TapASpireConfig.Load();
-        Log.Info("Tap a Spire initializing.");
+        TapTheSpireConfig.Load();
+        Log.Info("Tap the Spire initializing.");
 
         try
         {

@@ -1,7 +1,7 @@
 using MegaCrit.Sts2.Core.Logging;
-using TapASpire.Config;
+using TapTheSpire.Config;
 
-namespace TapASpire;
+namespace TapTheSpire;
 
 internal static class Log
 {
@@ -11,7 +11,7 @@ internal static class Log
 
     public static void Debug(string message)
     {
-        if (TapASpireConfig.Current.DebugLogging)
+        if (TapTheSpireConfig.Current.DebugLogging)
             _logger.Info($"[DEBUG] {message}");
     }
 

@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using Godot;
-using TapASpire.Config;
+using TapTheSpire.Config;
 
-namespace TapASpire.Services;
+namespace TapTheSpire.Services;
 
 /// <summary>
 /// Applies safe-area insets (left/right margins) to TopBar, RelicInventory,
@@ -29,7 +29,7 @@ internal static class SafeAreaService
     /// </summary>
     public static void ApplyAll()
     {
-        float margin = TapASpireConfig.Current.SafeAreaMargin;
+        float margin = TapTheSpireConfig.Current.SafeAreaMargin;
 
         Log.Debug($"SafeArea.ApplyAll: margin={margin:F0}px");
 

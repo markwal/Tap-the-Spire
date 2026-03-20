@@ -8,9 +8,9 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
-using TapASpire.Config;
+using TapTheSpire.Config;
 
-namespace TapASpire.Services;
+namespace TapTheSpire.Services;
 
 /// <summary>
 /// Two-tap card play state machine for touch combat.
@@ -73,7 +73,7 @@ internal partial class CombatTapService : Node
         if (_instance != null && IsInstanceValid(_instance))
             return;
 
-        _instance = new CombatTapService { Name = "TapASpire_CombatTapService" };
+        _instance = new CombatTapService { Name = "TapTheSpire_CombatTapService" };
         var tree = Engine.GetMainLoop() as SceneTree;
         tree?.Root.CallDeferred(Node.MethodName.AddChild, _instance);
         Log.Info("CombatTapService installed.");
@@ -86,7 +86,7 @@ internal partial class CombatTapService : Node
 
     public bool HandleCardTap(NPlayerHand hand, NHandCardHolder holder)
     {
-        if (!TapASpireConfig.Current.EnableTapCombat)
+        if (!TapTheSpireConfig.Current.EnableTapCombat)
             return true;
 
         var nowMs = Time.GetTicksMsec();
@@ -336,7 +336,7 @@ internal partial class CombatTapService : Node
         _armedHolder = holder;
         _armedPointerSerial = _pointerSerial;
 
-        if (TapASpireConfig.Current.EnableArmedCardTint)
+        if (TapTheSpireConfig.Current.EnableArmedCardTint)
             holder.Modulate = ArmedTint;
 
         // If this is a targeted card, show reticles on valid creatures immediately

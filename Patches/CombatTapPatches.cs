@@ -5,10 +5,10 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
-using TapASpire.Config;
-using TapASpire.Services;
+using TapTheSpire.Config;
+using TapTheSpire.Services;
 
-namespace TapASpire.Patches;
+namespace TapTheSpire.Patches;
 
 // ── Intercept card press: two-tap instead of drag ──
 
@@ -18,7 +18,7 @@ internal static class OnHolderPressedPatch
     [HarmonyPrefix]
     private static bool Prefix(NPlayerHand __instance, NCardHolder holder)
     {
-        if (!TapASpireConfig.Current.EnableTapCombat)
+        if (!TapTheSpireConfig.Current.EnableTapCombat)
             return true;
 
         // Only intercept in Play mode
@@ -73,7 +73,7 @@ internal static class CombatUiInputPatch
     [HarmonyPostfix]
     private static void Postfix(InputEvent inputEvent)
     {
-        if (!TapASpireConfig.Current.EnableTapCombat)
+        if (!TapTheSpireConfig.Current.EnableTapCombat)
             return;
 
         CombatTapService.Instance?.HandleInputEvent(inputEvent);

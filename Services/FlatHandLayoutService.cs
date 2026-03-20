@@ -5,9 +5,9 @@ using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.HoverTips;
-using TapASpire.Config;
+using TapTheSpire.Config;
 
-namespace TapASpire.Services;
+namespace TapTheSpire.Services;
 
 /// <summary>
 /// Harmony postfix on NPlayerHand.RefreshLayout.
@@ -52,7 +52,7 @@ internal static class FlatHandLayoutService
         int count = holders.Count;
         if (count <= 0) return;
 
-        var cfg = TapASpireConfig.Current;
+        var cfg = TapTheSpireConfig.Current;
         bool flatLayout = cfg.EnableFlatHandLayout;
         float cardScale = cfg.CombatCardScale;
         float activeScale = cfg.CombatCardScaleActive;

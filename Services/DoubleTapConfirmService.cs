@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using Godot;
 
-namespace TapASpire.Services;
+namespace TapTheSpire.Services;
 
 /// <summary>
 /// Tracks double-tap state for confirmation actions (shop, events).
@@ -22,7 +22,7 @@ internal partial class DoubleTapConfirmService : Node
         if (_instance != null && IsInstanceValid(_instance))
             return;
 
-        _instance = new DoubleTapConfirmService { Name = "TapASpire_DoubleTapConfirmService" };
+        _instance = new DoubleTapConfirmService { Name = "TapTheSpire_DoubleTapConfirmService" };
         var tree = Engine.GetMainLoop() as SceneTree;
         tree?.Root.CallDeferred(Node.MethodName.AddChild, _instance);
         Log.Info("DoubleTapConfirmService installed.");

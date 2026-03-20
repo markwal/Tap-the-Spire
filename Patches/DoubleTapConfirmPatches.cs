@@ -2,10 +2,10 @@ using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
-using TapASpire.Config;
-using TapASpire.Services;
+using TapTheSpire.Config;
+using TapTheSpire.Services;
 
-namespace TapASpire.Patches;
+namespace TapTheSpire.Patches;
 
 // ── Event option buttons: double-tap to confirm ──
 
@@ -15,7 +15,7 @@ internal static class EventOptionDoubleClickPatch
     [HarmonyPrefix]
     private static bool Prefix(NEventOptionButton __instance)
     {
-        if (!TapASpireConfig.Current.EnableDoubleTapConfirm)
+        if (!TapTheSpireConfig.Current.EnableDoubleTapConfirm)
             return true;
 
         // Let vanilla handle locked options
@@ -52,7 +52,7 @@ internal static class MerchantSlotMouseReleasedPatch
     [HarmonyPrefix]
     private static bool Prefix(NMerchantSlot __instance, InputEvent inputEvent)
     {
-        if (!TapASpireConfig.Current.EnableDoubleTapConfirm)
+        if (!TapTheSpireConfig.Current.EnableDoubleTapConfirm)
             return true;
 
         // Only intercept left-click (right-click is preview)

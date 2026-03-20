@@ -2,14 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using Godot;
-using TapASpire.Services;
+using TapTheSpire.Services;
 
-namespace TapASpire.Config;
+namespace TapTheSpire.Config;
 
 internal static class ModConfigBridge
 {
-    private const string ModId = "TapASpire";
-    private const string ModDisplayName = "Tap a Spire";
+    private const string ModId = "TapTheSpire";
+    private const string ModDisplayName = "Tap the Spire";
 
     private static bool _registered;
     private static bool _retryScheduled;
@@ -88,46 +88,46 @@ internal static class ModConfigBridge
                 MakeToggle(
                     "enable_tap_combat",
                     "Tap Combat Tweaks",
-                    TapASpireConfig.Current.EnableTapCombat,
-                    value => TapASpireConfig.Current.EnableTapCombat = value),
+                    TapTheSpireConfig.Current.EnableTapCombat,
+                    value => TapTheSpireConfig.Current.EnableTapCombat = value),
                 MakeToggle(
                     "enable_flat_hand_layout",
                     "Flat Hand Layout",
-                    TapASpireConfig.Current.EnableFlatHandLayout,
-                    value => { TapASpireConfig.Current.EnableFlatHandLayout = value; FlatHandLayoutService.TriggerRefresh(); }),
+                    TapTheSpireConfig.Current.EnableFlatHandLayout,
+                    value => { TapTheSpireConfig.Current.EnableFlatHandLayout = value; FlatHandLayoutService.TriggerRefresh(); }),
                 MakeToggle(
                     "enable_armed_card_tint",
                     "Armed Card Yellow Tint",
-                    TapASpireConfig.Current.EnableArmedCardTint,
-                    value => TapASpireConfig.Current.EnableArmedCardTint = value),
+                    TapTheSpireConfig.Current.EnableArmedCardTint,
+                    value => TapTheSpireConfig.Current.EnableArmedCardTint = value),
                 MakeSlider("combat_card_scale", "Card Size (Hand)",
-                    TapASpireConfig.Current.CombatCardScale, 0.5f, 1.5f, 0.05f, "F2",
-                    v => { TapASpireConfig.Current.CombatCardScale = v; FlatHandLayoutService.TriggerRefresh(); }),
+                    TapTheSpireConfig.Current.CombatCardScale, 0.5f, 1.5f, 0.05f, "F2",
+                    v => { TapTheSpireConfig.Current.CombatCardScale = v; FlatHandLayoutService.TriggerRefresh(); }),
                 MakeSlider("combat_card_scale_active", "Card Size (Active)",
-                    TapASpireConfig.Current.CombatCardScaleActive, 0.5f, 1.5f, 0.05f, "F2",
-                    v => { TapASpireConfig.Current.CombatCardScaleActive = v; FlatHandLayoutService.TriggerRefresh(); }),
+                    TapTheSpireConfig.Current.CombatCardScaleActive, 0.5f, 1.5f, 0.05f, "F2",
+                    v => { TapTheSpireConfig.Current.CombatCardScaleActive = v; FlatHandLayoutService.TriggerRefresh(); }),
 
                 MakeSeparator("sep_1"),
                 MakeHeader("header_layout", "Layout"),
                 MakeSlider("safe_area_margin", "Safe Area Margin",
-                    TapASpireConfig.Current.SafeAreaMargin, 0.0f, 120.0f, 2.0f, "F0",
-                    v => { TapASpireConfig.Current.SafeAreaMargin = v; SafeAreaService.ApplyAll(); }),
+                    TapTheSpireConfig.Current.SafeAreaMargin, 0.0f, 120.0f, 2.0f, "F0",
+                    v => { TapTheSpireConfig.Current.SafeAreaMargin = v; SafeAreaService.ApplyAll(); }),
 
                 MakeSeparator("sep_2"),
                 MakeHeader("header_confirm", "Confirm Actions"),
                 MakeToggle(
                     "enable_double_tap_confirm",
                     "Double Tap Confirm",
-                    TapASpireConfig.Current.EnableDoubleTapConfirm,
-                    value => TapASpireConfig.Current.EnableDoubleTapConfirm = value),
+                    TapTheSpireConfig.Current.EnableDoubleTapConfirm,
+                    value => TapTheSpireConfig.Current.EnableDoubleTapConfirm = value),
 
                 MakeSeparator("sep_debug"),
                 MakeHeader("header_debug", "Debug"),
                 MakeToggle(
                     "debug_logging",
                     "Debug Logging",
-                    TapASpireConfig.Current.DebugLogging,
-                    value => TapASpireConfig.Current.DebugLogging = value)
+                    TapTheSpireConfig.Current.DebugLogging,
+                    value => TapTheSpireConfig.Current.DebugLogging = value)
             };
 
             var typedArray = BuildTypedArray(entries);
@@ -149,23 +149,23 @@ internal static class ModConfigBridge
 
     private static void ApplyPersistedValues()
     {
-        Apply("enable_tap_combat", TapASpireConfig.Current.EnableTapCombat,
-            v => TapASpireConfig.Current.EnableTapCombat = v);
-        Apply("enable_flat_hand_layout", TapASpireConfig.Current.EnableFlatHandLayout,
-            v => TapASpireConfig.Current.EnableFlatHandLayout = v);
-        Apply("enable_armed_card_tint", TapASpireConfig.Current.EnableArmedCardTint,
-            v => TapASpireConfig.Current.EnableArmedCardTint = v);
-        Apply("combat_card_scale", TapASpireConfig.Current.CombatCardScale,
-            v => TapASpireConfig.Current.CombatCardScale = v);
-        Apply("combat_card_scale_active", TapASpireConfig.Current.CombatCardScaleActive,
-            v => TapASpireConfig.Current.CombatCardScaleActive = v);
-        Apply("safe_area_margin", TapASpireConfig.Current.SafeAreaMargin,
-            v => TapASpireConfig.Current.SafeAreaMargin = v);
-        Apply("enable_double_tap_confirm", TapASpireConfig.Current.EnableDoubleTapConfirm,
-            v => TapASpireConfig.Current.EnableDoubleTapConfirm = v);
-        Apply("debug_logging", TapASpireConfig.Current.DebugLogging,
-            v => TapASpireConfig.Current.DebugLogging = v);
-        TapASpireConfig.SaveCurrent();
+        Apply("enable_tap_combat", TapTheSpireConfig.Current.EnableTapCombat,
+            v => TapTheSpireConfig.Current.EnableTapCombat = v);
+        Apply("enable_flat_hand_layout", TapTheSpireConfig.Current.EnableFlatHandLayout,
+            v => TapTheSpireConfig.Current.EnableFlatHandLayout = v);
+        Apply("enable_armed_card_tint", TapTheSpireConfig.Current.EnableArmedCardTint,
+            v => TapTheSpireConfig.Current.EnableArmedCardTint = v);
+        Apply("combat_card_scale", TapTheSpireConfig.Current.CombatCardScale,
+            v => TapTheSpireConfig.Current.CombatCardScale = v);
+        Apply("combat_card_scale_active", TapTheSpireConfig.Current.CombatCardScaleActive,
+            v => TapTheSpireConfig.Current.CombatCardScaleActive = v);
+        Apply("safe_area_margin", TapTheSpireConfig.Current.SafeAreaMargin,
+            v => TapTheSpireConfig.Current.SafeAreaMargin = v);
+        Apply("enable_double_tap_confirm", TapTheSpireConfig.Current.EnableDoubleTapConfirm,
+            v => TapTheSpireConfig.Current.EnableDoubleTapConfirm = v);
+        Apply("debug_logging", TapTheSpireConfig.Current.DebugLogging,
+            v => TapTheSpireConfig.Current.DebugLogging = v);
+        TapTheSpireConfig.SaveCurrent();
     }
 
     private static void Apply<T>(string key, T fallback, Action<T> setter)
@@ -231,7 +231,7 @@ internal static class ModConfigBridge
         MakeEntry(key, label, "Toggle", defaultValue: defaultValue, onChanged: value =>
         {
             onChanged(Convert.ToBoolean(value));
-            TapASpireConfig.SaveCurrent();
+            TapTheSpireConfig.SaveCurrent();
         });
 
     private static object MakeSlider(string key, string label, float defaultValue,
@@ -240,7 +240,7 @@ internal static class ModConfigBridge
             step: step, format: format, onChanged: value =>
         {
             onChanged(Convert.ToSingle(value));
-            TapASpireConfig.SaveCurrent();
+            TapTheSpireConfig.SaveCurrent();
         });
 
     private static object MakeEntry(

@@ -1,8 +1,8 @@
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Nodes.Combat;
-using TapASpire.Services;
+using TapTheSpire.Services;
 
-namespace TapASpire.Patches;
+namespace TapTheSpire.Patches;
 
 [HarmonyPatch(typeof(NPlayerHand), "RefreshLayout")]
 internal static class FlatHandLayoutPatch

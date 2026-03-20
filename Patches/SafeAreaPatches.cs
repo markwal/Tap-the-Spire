@@ -2,10 +2,10 @@ using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
-using TapASpire.Config;
-using TapASpire.Services;
+using TapTheSpire.Config;
+using TapTheSpire.Services;
 
-namespace TapASpire.Patches;
+namespace TapTheSpire.Patches;
 
 // ── Apply safe-area when GlobalUi initializes (run start) ──
 
@@ -44,7 +44,7 @@ internal static class DrawPileSafeAreaPatch
     [HarmonyPostfix]
     private static void Postfix(NDrawPileButton __instance)
     {
-        float margin = TapASpireConfig.Current.SafeAreaMargin;
+        float margin = TapTheSpireConfig.Current.SafeAreaMargin;
         if (margin <= 0f) return;
         __instance._showPosition += new Vector2(margin, 0f);
         __instance._hidePosition += new Vector2(margin, 0f);
@@ -58,7 +58,7 @@ internal static class DiscardPileSafeAreaPatch
     [HarmonyPostfix]
     private static void Postfix(NDiscardPileButton __instance)
     {
-        float margin = TapASpireConfig.Current.SafeAreaMargin;
+        float margin = TapTheSpireConfig.Current.SafeAreaMargin;
         if (margin <= 0f) return;
         __instance._showPosition -= new Vector2(margin, 0f);
         __instance._hidePosition -= new Vector2(margin, 0f);
@@ -72,7 +72,7 @@ internal static class ExhaustPileSafeAreaPatch
     [HarmonyPostfix]
     private static void Postfix(NExhaustPileButton __instance)
     {
-        float margin = TapASpireConfig.Current.SafeAreaMargin;
+        float margin = TapTheSpireConfig.Current.SafeAreaMargin;
         if (margin <= 0f) return;
         __instance._showPosition -= new Vector2(margin, 0f);
         __instance._hidePosition -= new Vector2(margin, 0f);

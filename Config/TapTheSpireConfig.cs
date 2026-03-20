@@ -3,11 +3,11 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace TapASpire.Config;
+namespace TapTheSpire.Config;
 
-internal sealed class TapASpireConfig
+internal sealed class TapTheSpireConfig
 {
-    public static TapASpireConfig Current { get; private set; } = new();
+    public static TapTheSpireConfig Current { get; private set; } = new();
 
     // --- Feature toggles ---
     public bool EnableTapCombat { get; set; } = true;
@@ -33,8 +33,8 @@ internal sealed class TapASpireConfig
 
     public static string GetConfigPath()
     {
-        var dir = Path.GetDirectoryName(typeof(TapASpireConfig).Assembly.Location) ?? ".";
-        return Path.Combine(dir, "TapASpire.config.json");
+        var dir = Path.GetDirectoryName(typeof(TapTheSpireConfig).Assembly.Location) ?? ".";
+        return Path.Combine(dir, "TapTheSpire.config.json");
     }
 
     public static void Load()
@@ -45,17 +45,17 @@ internal sealed class TapASpireConfig
             if (File.Exists(path))
             {
                 var json = File.ReadAllText(path);
-                Current = JsonSerializer.Deserialize<TapASpireConfig>(json, JsonOptions) ?? new TapASpireConfig();
+                Current = JsonSerializer.Deserialize<TapTheSpireConfig>(json, JsonOptions) ?? new TapTheSpireConfig();
             }
             else
             {
-                Current = new TapASpireConfig();
+                Current = new TapTheSpireConfig();
                 SaveCurrent();
             }
         }
         catch
         {
-            Current = new TapASpireConfig();
+            Current = new TapTheSpireConfig();
         }
     }
 
