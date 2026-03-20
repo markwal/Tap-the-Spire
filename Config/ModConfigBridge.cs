@@ -107,6 +107,14 @@ internal static class ModConfigBridge
                     TapTheSpireConfig.Current.CombatCardScaleActive, 0.5f, 1.5f, 0.05f, "F2",
                     v => { TapTheSpireConfig.Current.CombatCardScaleActive = v; FlatHandLayoutService.TriggerRefresh(); }),
 
+                MakeSeparator("sep_scroll"),
+                MakeHeader("header_scroll", "Shop"),
+                MakeToggle(
+                    "enable_merchant_scroll",
+                    "Scroll Merchant Carpet",
+                    TapTheSpireConfig.Current.EnableMerchantScroll,
+                    value => TapTheSpireConfig.Current.EnableMerchantScroll = value),
+
                 MakeSeparator("sep_1"),
                 MakeHeader("header_layout", "Layout"),
                 MakeToggle(
@@ -173,6 +181,8 @@ internal static class ModConfigBridge
             v => TapTheSpireConfig.Current.UiScale = v);
         Apply("safe_area_margin", TapTheSpireConfig.Current.SafeAreaMargin,
             v => TapTheSpireConfig.Current.SafeAreaMargin = v);
+        Apply("enable_merchant_scroll", TapTheSpireConfig.Current.EnableMerchantScroll,
+            v => TapTheSpireConfig.Current.EnableMerchantScroll = v);
         Apply("enable_double_tap_confirm", TapTheSpireConfig.Current.EnableDoubleTapConfirm,
             v => TapTheSpireConfig.Current.EnableDoubleTapConfirm = v);
         Apply("debug_logging", TapTheSpireConfig.Current.DebugLogging,

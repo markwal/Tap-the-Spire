@@ -165,3 +165,59 @@ internal static class CreatureScaleAdjustPostfix
         Log.Debug($"[UiScale] Creature containers counter-scaled by {inverse:F3}");
     }
 }
+
+// ── Merchant room: counter-scale SceneContainer so background+characters stay vanilla size ──
+// Decompiled: merchant_room.tscn has SceneContainer as a direct child of MerchantRoom.
+// SceneContainer holds BgContainer (background), CharacterContainer (players), MerchantButton.
+// These should NOT scale with ContentScaleSize — only UI elements (Inventory, ProceedButton) should.
+
+[HarmonyPatch(typeof(NMerchantRoom), "_Ready")]
+internal static class MerchantRoomReadyScalePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix(NMerchantRoom __instance)
+    {
+        // SceneContainer is not exposed as a property; find it by name.
+        var sceneContainer = __instance.GetNodeOrNull("SceneContainer") as Control;
+        if (sceneContainer != null && GodotObject.IsInstanceValid(sceneContainer))
+        {
+            UiScaleService.RegisterRoomCounterScale(sceneContainer);
+        }
+    }
+}
+
+// ── Rest site room: counter-scale BgContainer so campfire scene stays vanilla size ──
+// Decompiled: NRestSiteRoom._Ready → BgContainer = GetNode<Control>("BgContainer")
+// BgContainer holds the campfire background and Character_1..4 slots.
+
+[HarmonyPatch(typeof(NRestSiteRoom), "_Ready")]
+internal static class RestSiteRoomReadyScalePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix(NRestSiteRoom __instance)
+    {
+        var bgContainer = __instance.GetNodeOrNull("BgContainer") as Control;
+        if (bgContainer != null && GodotObject.IsInstanceValid(bgContainer))
+        {
+            UiScaleService.RegisterRoomCounterScale(bgContainer);
+        }
+    }
+}
+
+// ── Event room: counter-scale EventContainer so event layouts stay vanilla size ──
+// Decompiled: NEventRoom._Ready → _eventContainer = GetNode<NSceneContainer>("%EventContainer")
+// EventContainer holds all event layout content.
+
+[HarmonyPatch(typeof(NEventRoom), "_Ready")]
+internal static class EventRoomReadyScalePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix(NEventRoom __instance)
+    {
+        var eventContainer = __instance.GetNodeOrNull("%EventContainer") as Control;
+        if (eventContainer != null && GodotObject.IsInstanceValid(eventContainer))
+        {
+            UiScaleService.RegisterRoomCounterScale(eventContainer);
+        }
+    }
+}

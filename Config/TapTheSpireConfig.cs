@@ -15,6 +15,9 @@ internal sealed class TapTheSpireConfig
     public bool EnableFlatHandLayout { get; set; } = true;
     public bool EnableArmedCardTint { get; set; } = true;
 
+    // --- Scrolling ---
+    public bool EnableMerchantScroll { get; set; } = true;
+
     // --- Scaling ---
     public bool EnableUiScaling { get; set; } = false;
     public float UiScale { get; set; } = 1.0f;

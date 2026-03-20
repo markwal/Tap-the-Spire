@@ -52,6 +52,11 @@ internal static class UiScaleService
     // Keyed by Godot InstanceId → original Scale value.
     private static readonly Dictionary<ulong, Vector2> _handCounterScaleOriginals = new();
 
+    // Counter-scale tracking for non-combat room scene containers
+    // (merchant SceneContainer, rest site BgContainer, etc.).
+    // Keyed by Godot InstanceId → original Scale value.
+    private static readonly Dictionary<ulong, (Control container, Vector2 originalScale)> _roomCounterScales = new();
+
     /// <summary>
     /// Called from Harmony postfixes on NGame.ApplyDisplaySettings,
     /// NGlobalUi.OnWindowChange, and NMainMenu.OnWindowChange — right after
@@ -107,6 +112,8 @@ internal static class UiScaleService
 
         // Remove hand counter-scale (combat nodes are about to be freed).
         RestoreHandCounterScale();
+        // Remove room counter-scales (room nodes are about to be freed).
+        ClearRoomCounterScales();
 
         if (_lastAppliedScaleSize == Vector2I.Zero) return;
 
@@ -216,6 +223,9 @@ internal static class UiScaleService
 
         // Apply inverse scale to the hand so cards stay at vanilla apparent size.
         ApplyHandCounterScale();
+
+        // Apply inverse scale to non-combat room containers (merchant bg, rest site bg).
+        ApplyAllRoomCounterScales();
     }
 
     // ── Counter-scaling for combat nodes ──
@@ -334,5 +344,98 @@ internal static class UiScaleService
         }
         catch { /* node not found */ }
         return null;
+    }
+
+    // ── Room counter-scaling for non-combat rooms ──
+    // Merchant room: SceneContainer holds BgContainer + CharacterContainer + MerchantButton.
+    // Rest site: BgContainer holds background + character slots.
+    // These containers should stay at vanilla apparent size when ContentScaleSize is modified.
+    //
+    // Decompiled references:
+    //   NMerchantRoom: scene has SceneContainer as direct child (no unique name prefix).
+    //   NRestSiteRoom: BgContainer accessed via GetNode<Control>("BgContainer").
+    //
+    // Called from Harmony postfixes on each room's _Ready. The container is registered
+    // and counter-scaled whenever ContentScaleSize is applied or slider changes.
+
+    /// <summary>
+    /// Register a room scene container for counter-scaling. Called from room _Ready postfixes.
+    /// Applies the current inverse factor immediately if scaling is active.
+    /// </summary>
+    public static void RegisterRoomCounterScale(Control container)
+    {
+        if (container == null || !GodotObject.IsInstanceValid(container)) return;
+
+        var id = container.GetInstanceId();
+        if (!_roomCounterScales.ContainsKey(id))
+        {
+            _roomCounterScales[id] = (container, container.Scale);
+            Log.Debug($"[UiScale] Registered room container for counter-scale: {container.Name} origScale={container.Scale}");
+        }
+
+        ApplyRoomCounterScale(id);
+    }
+
+    /// <summary>
+    /// Re-apply inverse scale to all tracked room containers.
+    /// Called after ContentScaleSize changes or slider moves.
+    /// </summary>
+    private static void ApplyAllRoomCounterScales()
+    {
+        if (_roomCounterScales.Count == 0) return;
+
+        var dead = new List<ulong>();
+        foreach (var id in _roomCounterScales.Keys)
+        {
+            if (!ApplyRoomCounterScale(id))
+                dead.Add(id);
+        }
+
+        foreach (var id in dead)
+            _roomCounterScales.Remove(id);
+    }
+
+    /// <summary>
+    /// Apply inverse scale to a single room container. Returns false if the node is dead.
+    /// </summary>
+    private static bool ApplyRoomCounterScale(ulong id)
+    {
+        if (!_roomCounterScales.TryGetValue(id, out var data)) return false;
+
+        var (container, origScale) = data;
+        if (container == null || !GodotObject.IsInstanceValid(container)) return false;
+
+        if (!TapTheSpireConfig.Current.EnableUiScaling)
+        {
+            container.Scale = origScale;
+            return true;
+        }
+
+        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 2.0f);
+        if (Math.Abs(scale - 1.0f) < 0.01f)
+        {
+            container.Scale = origScale;
+            return true;
+        }
+
+        var inverse = 1f / scale;
+        container.Scale = origScale * inverse;
+        // Scale from center so content stays centered on screen.
+        container.PivotOffset = container.Size / 2;
+
+        return true;
+    }
+
+    /// <summary>
+    /// Clear all room counter-scale tracking. Called on main menu entry
+    /// when room nodes are about to be freed.
+    /// </summary>
+    private static void ClearRoomCounterScales()
+    {
+        if (_roomCounterScales.Count > 0)
+        {
+            _roomCounterScales.Clear();
+            Log.Debug("[UiScale] Cleared room counter-scale tracking.");
+        }
     }
 }
