@@ -1,0 +1,98 @@
+using System.Collections.Generic;
+using System.Reflection;
+using Godot;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.Combat;
+using TapASpire.Config;
+using TapASpire.Services;
+
+namespace TapASpire.Patches;
+
+// ── Intercept card press: two-tap instead of drag ──
+
+[HarmonyPatch(typeof(NPlayerHand), "OnHolderPressed")]
+internal static class OnHolderPressedPatch
+{
+    [HarmonyPrefix]
+    private static bool Prefix(NPlayerHand __instance, NCardHolder holder)
+    {
+        if (!TapASpireConfig.Current.EnableTapCombat)
+            return true;
+
+        // Only intercept in Play mode
+        if (__instance.CurrentMode != NPlayerHand.Mode.Play)
+            return true;
+
+        // If game already has an active card play, let game handle it
+        if (__instance.InCardPlay)
+            return true;
+
+        if (holder is not NHandCardHolder handHolder)
+            return true;
+
+        var service = CombatTapService.Instance;
+        if (service == null)
+            return true;
+
+        // HandleCardTap returns false to block vanilla, true to allow
+        return service.HandleCardTap(__instance, handHolder);
+    }
+}
+
+// ── Combat lifecycle: reset tap state ──
+
+[HarmonyPatch]
+internal static class CombatLifecycleResetPatches
+{
+    private static IEnumerable<MethodBase> TargetMethods()
+    {
+        var reset = AccessTools.Method(typeof(CombatManager), "Reset");
+        if (reset != null) yield return reset;
+
+        var endCombat = AccessTools.Method(typeof(CombatManager), "EndCombatInternal");
+        if (endCombat != null) yield return endCombat;
+
+        var setUp = AccessTools.Method(typeof(CombatManager), "SetUpCombat");
+        if (setUp != null) yield return setUp;
+    }
+
+    [HarmonyPostfix]
+    private static void Postfix()
+    {
+        CombatTapService.Instance?.Reset();
+    }
+}
+
+// ── Global input: tap-away deselect ──
+
+[HarmonyPatch(typeof(NCombatUi), "_Input")]
+internal static class CombatUiInputPatch
+{
+    [HarmonyPostfix]
+    private static void Postfix(InputEvent inputEvent)
+    {
+        if (!TapASpireConfig.Current.EnableTapCombat)
+            return;
+
+        CombatTapService.Instance?.HandleInputEvent(inputEvent);
+    }
+}
+
+// ── Combat UI deactivate: reset state ──
+
+[HarmonyPatch(typeof(NCombatUi), "Deactivate")]
+internal static class CombatUiDeactivatePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix()
+    {
+        CombatTapService.Instance?.Reset();
+    }
+}
+
+// ArmedCardBlockUnfocusPatch removed: armed card visual state
+// is now maintained by FlatHandLayoutService.ApplyPostLayout postfix
+// after every RefreshLayout. This allows OnUnfocus to run normally
+// so hover tips get cleared properly.

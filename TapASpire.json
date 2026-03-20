@@ -1,0 +1,11 @@
+{
+  "id": "TapASpire",
+  "name": "Tap a Spire",
+  "author": "pascal",
+  "description": "Touch-friendly two-tap card play and double-tap confirm for Steam Deck, handhelds, and touch screens.",
+  "version": "v0.1.0",
+  "has_pck": true,
+  "has_dll": true,
+  "dependencies": [],
+  "affects_gameplay": false
+}
