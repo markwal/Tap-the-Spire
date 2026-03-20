@@ -128,6 +128,9 @@ internal static class ModConfigBridge
                 MakeSlider("safe_area_margin", "Safe Area Margin",
                     TapTheSpireConfig.Current.SafeAreaMargin, 0.0f, 120.0f, 2.0f, "F0",
                     v => { TapTheSpireConfig.Current.SafeAreaMargin = v; SafeAreaService.ApplyAll(); }),
+                MakeSlider("combat_creature_offset", "Creature Vertical Offset",
+                    TapTheSpireConfig.Current.CombatCreatureOffset, 0.0f, 300.0f, 5.0f, "F0",
+                    v => { TapTheSpireConfig.Current.CombatCreatureOffset = v; CombatCreatureOffsetService.RefreshNow(); }),
 
                 MakeSeparator("sep_2"),
                 MakeHeader("header_confirm", "Confirm Actions"),
@@ -181,6 +184,8 @@ internal static class ModConfigBridge
             v => TapTheSpireConfig.Current.UiScale = v);
         Apply("safe_area_margin", TapTheSpireConfig.Current.SafeAreaMargin,
             v => TapTheSpireConfig.Current.SafeAreaMargin = v);
+        Apply("combat_creature_offset", TapTheSpireConfig.Current.CombatCreatureOffset,
+            v => TapTheSpireConfig.Current.CombatCreatureOffset = v);
         Apply("enable_merchant_scroll", TapTheSpireConfig.Current.EnableMerchantScroll,
             v => TapTheSpireConfig.Current.EnableMerchantScroll = v);
         Apply("enable_double_tap_confirm", TapTheSpireConfig.Current.EnableDoubleTapConfirm,

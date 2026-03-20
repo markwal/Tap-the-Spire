@@ -25,6 +25,10 @@ internal sealed class TapTheSpireConfig
     public float CombatCardScaleActive { get; set; } = 1.0f;
     public float SafeAreaMargin { get; set; } = 0.0f;
 
+    // --- Layout ---
+    // Positive value shifts creatures/players UP (negative Y in Godot 2D).
+    public float CombatCreatureOffset { get; set; } = 0.0f;
+
     // --- Debug ---
     public bool DebugLogging { get; set; }
 

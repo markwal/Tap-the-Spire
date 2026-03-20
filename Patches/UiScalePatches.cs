@@ -77,6 +77,7 @@ internal static class ReturnToMainMenuScalePatch
     private static void Prefix()
     {
         UiScaleService.OnMainMenuEntered();
+        CombatCreatureOffsetService.Reset();
     }
 }
 
@@ -90,6 +91,7 @@ internal static class GoToTimelineScalePatch
     private static void Prefix()
     {
         UiScaleService.OnMainMenuEntered();
+        CombatCreatureOffsetService.Reset();
     }
 }
 
