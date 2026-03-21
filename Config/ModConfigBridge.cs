@@ -96,6 +96,11 @@ internal static class ModConfigBridge
                     TapTheSpireConfig.Current.EnableFlatHandLayout,
                     value => { TapTheSpireConfig.Current.EnableFlatHandLayout = value; FlatHandLayoutService.TriggerRefresh(); }),
                 MakeToggle(
+                    "enable_hand_bottom_align",
+                    "Cards Anchored to Screen Bottom",
+                    TapTheSpireConfig.Current.EnableHandBottomAlign,
+                    value => { TapTheSpireConfig.Current.EnableHandBottomAlign = value; FlatHandLayoutService.TriggerRefresh(); }),
+                MakeToggle(
                     "enable_armed_card_tint",
                     "Armed Card Yellow Tint",
                     TapTheSpireConfig.Current.EnableArmedCardTint,
@@ -106,6 +111,9 @@ internal static class ModConfigBridge
                 MakeSlider("combat_card_scale_active", "Card Size (Active)",
                     TapTheSpireConfig.Current.CombatCardScaleActive, 0.5f, 1.5f, 0.05f, "F2",
                     v => { TapTheSpireConfig.Current.CombatCardScaleActive = v; FlatHandLayoutService.TriggerRefresh(); }),
+                MakeSlider("hand_side_margin", "Hand Side Margin",
+                    TapTheSpireConfig.Current.HandSideMargin, 0.0f, 400.0f, 10.0f, "F0",
+                    v => { TapTheSpireConfig.Current.HandSideMargin = v; FlatHandLayoutService.TriggerRefresh(); }),
 
                 MakeSeparator("sep_scroll"),
                 MakeHeader("header_scroll", "Shop"),
@@ -123,7 +131,7 @@ internal static class ModConfigBridge
                     TapTheSpireConfig.Current.EnableUiScaling,
                     value => { TapTheSpireConfig.Current.EnableUiScaling = value; UiScaleService.RefreshNow(); }),
                 MakeSlider("ui_scale", "UI Scale",
-                    TapTheSpireConfig.Current.UiScale, 0.5f, 2.0f, 0.05f, "F2",
+                    TapTheSpireConfig.Current.UiScale, 0.5f, 1.5f, 0.05f, "F2",
                     v => { TapTheSpireConfig.Current.UiScale = v; UiScaleService.RefreshNow(); }),
                 MakeSlider("safe_area_margin", "Safe Area Margin",
                     TapTheSpireConfig.Current.SafeAreaMargin, 0.0f, 120.0f, 2.0f, "F0",
@@ -172,6 +180,8 @@ internal static class ModConfigBridge
             v => TapTheSpireConfig.Current.EnableTapCombat = v);
         Apply("enable_flat_hand_layout", TapTheSpireConfig.Current.EnableFlatHandLayout,
             v => TapTheSpireConfig.Current.EnableFlatHandLayout = v);
+        Apply("enable_hand_bottom_align", TapTheSpireConfig.Current.EnableHandBottomAlign,
+            v => TapTheSpireConfig.Current.EnableHandBottomAlign = v);
         Apply("enable_armed_card_tint", TapTheSpireConfig.Current.EnableArmedCardTint,
             v => TapTheSpireConfig.Current.EnableArmedCardTint = v);
         Apply("combat_card_scale", TapTheSpireConfig.Current.CombatCardScale,
@@ -186,6 +196,8 @@ internal static class ModConfigBridge
             v => TapTheSpireConfig.Current.SafeAreaMargin = v);
         Apply("combat_creature_offset", TapTheSpireConfig.Current.CombatCreatureOffset,
             v => TapTheSpireConfig.Current.CombatCreatureOffset = v);
+        Apply("hand_side_margin", TapTheSpireConfig.Current.HandSideMargin,
+            v => TapTheSpireConfig.Current.HandSideMargin = v);
         Apply("enable_merchant_scroll", TapTheSpireConfig.Current.EnableMerchantScroll,
             v => TapTheSpireConfig.Current.EnableMerchantScroll = v);
         Apply("enable_double_tap_confirm", TapTheSpireConfig.Current.EnableDoubleTapConfirm,

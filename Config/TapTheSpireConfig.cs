@@ -13,21 +13,26 @@ internal sealed class TapTheSpireConfig
     public bool EnableTapCombat { get; set; } = true;
     public bool EnableDoubleTapConfirm { get; set; } = true;
     public bool EnableFlatHandLayout { get; set; } = true;
-    public bool EnableArmedCardTint { get; set; } = true;
+    public bool EnableArmedCardTint { get; set; } = false;
+    // When true, all cards in flat layout are anchored with their bottom edge at
+    // the screen edge so the full card face is always visible.
+    public bool EnableHandBottomAlign { get; set; } = true;
 
     // --- Scrolling ---
     public bool EnableMerchantScroll { get; set; } = true;
 
     // --- Scaling ---
-    public bool EnableUiScaling { get; set; } = false;
-    public float UiScale { get; set; } = 1.0f;
-    public float CombatCardScale { get; set; } = 1.0f;
-    public float CombatCardScaleActive { get; set; } = 1.0f;
-    public float SafeAreaMargin { get; set; } = 0.0f;
+    public bool EnableUiScaling { get; set; } = true;
+    public float UiScale { get; set; } = 1.5f;
+    public float CombatCardScale { get; set; } = 1.2f;
+    public float CombatCardScaleActive { get; set; } = 1.15f;
+    public float SafeAreaMargin { get; set; } = 40.0f;
 
     // --- Layout ---
     // Positive value shifts creatures/players UP (negative Y in Godot 2D).
-    public float CombatCreatureOffset { get; set; } = 0.0f;
+    public float CombatCreatureOffset { get; set; } = 110.0f;
+    // Total virtual-pixel margin reserved (left+right) so end-turn and side UI stay visible.
+    public float HandSideMargin { get; set; } = 150.0f;
 
     // --- Debug ---
     public bool DebugLogging { get; set; }

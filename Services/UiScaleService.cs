@@ -48,12 +48,17 @@ internal static class UiScaleService
     // Defaults to true — we only enable scaling once a run starts (NGlobalUi.Initialize).
     private static bool _mainMenuActive = true;
 
+    // Whether we're currently inside a combat room. ContentScaleSize is only modified
+    // during combat; all other rooms use vanilla viewport scaling so backgrounds,
+    // particle overlays, and event layouts render correctly.
+    private static bool _inCombat;
+
     // Counter-scale tracking for CardHolderContainer (player hand).
     // Keyed by Godot InstanceId → original Scale value.
     private static readonly Dictionary<ulong, Vector2> _handCounterScaleOriginals = new();
 
-    // Counter-scale tracking for non-combat room scene containers
-    // (merchant SceneContainer, rest site BgContainer, etc.).
+    // Counter-scale tracking for overlay screens that appear during combat
+    // (InspectRelicScreen Popup, RewardsScreen Rewards).
     // Keyed by Godot InstanceId → original Scale value.
     private static readonly Dictionary<ulong, (Control container, Vector2 originalScale)> _roomCounterScales = new();
 
@@ -108,6 +113,7 @@ internal static class UiScaleService
     public static void OnMainMenuEntered()
     {
         _mainMenuActive = true;
+        _inCombat = false;
         Log.Debug("[UiScale] Main menu entered → suspending content scaling.");
 
         // Remove hand counter-scale (combat nodes are about to be freed).
@@ -134,17 +140,59 @@ internal static class UiScaleService
     }
 
     /// <summary>
-    /// Called when leaving the main menu (run starts loading). Resumes Content scaling.
+    /// Called when leaving the main menu (run starts loading).
+    /// Does NOT apply ContentScaleSize — scaling only activates on combat entry.
     /// </summary>
     public static void OnMainMenuExited()
     {
         _mainMenuActive = false;
-        Log.Debug("[UiScale] Main menu exited → resuming content scaling.");
+        Log.Debug("[UiScale] Main menu exited → scaling will activate on combat entry.");
+    }
+
+    /// <summary>
+    /// Called when a combat room is set up. Applies ContentScaleSize.
+    /// Only combat rooms receive viewport scaling; all other rooms use vanilla
+    /// sizing so that backgrounds, particle overlays, and event layouts render correctly.
+    /// </summary>
+    public static void OnCombatEntered()
+    {
+        _inCombat = true;
+        Log.Debug("[UiScale] Combat entered → applying content scaling.");
 
         var window = (Engine.GetMainLoop() as SceneTree)?.Root;
         if (window == null) return;
 
         ApplyContentScale(window);
+    }
+
+    /// <summary>
+    /// Called when the combat room exits the tree (room transition).
+    /// Restores vanilla ContentScaleSize and removes counter-scales.
+    /// </summary>
+    public static void OnCombatExited()
+    {
+        _inCombat = false;
+        Log.Debug("[UiScale] Combat exited → restoring vanilla scaling.");
+
+        RestoreHandCounterScale();
+        RestoreAllRoomCounterScales();
+
+        if (_lastAppliedScaleSize == Vector2I.Zero) return;
+
+        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
+        if (window == null || _baseContentScaleSize == Vector2I.Zero) return;
+
+        _applying = true;
+        try
+        {
+            window.ContentScaleSize = _baseContentScaleSize;
+            _lastAppliedScaleSize = Vector2I.Zero;
+            Log.Debug($"[UiScale] Restored base after combat: {_baseContentScaleSize}");
+        }
+        finally
+        {
+            _applying = false;
+        }
     }
 
     // ── ContentScaleSize application ──
@@ -153,6 +201,7 @@ internal static class UiScaleService
     {
         if (_baseContentScaleSize == Vector2I.Zero) return;
         if (_mainMenuActive) return;
+        if (!_inCombat) return;
 
         if (!TapTheSpireConfig.Current.EnableUiScaling)
         {
@@ -174,7 +223,7 @@ internal static class UiScaleService
             return;
         }
 
-        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 2.0f);
+        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 1.5f);
 
         // Scale ≈ 1.0 → no modification needed.
         if (Math.Abs(scale - 1.0f) < 0.01f)
@@ -259,9 +308,10 @@ internal static class UiScaleService
     /// </summary>
     public static float GetCreatureInverseFactor()
     {
+        if (!_inCombat) return 1f;
         if (!TapTheSpireConfig.Current.EnableUiScaling) return 1f;
 
-        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 2.0f);
+        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 1.5f);
         if (Math.Abs(scale - 1.0f) < 0.01f) return 1f;
 
         return 1f / scale;
@@ -280,7 +330,7 @@ internal static class UiScaleService
             return;
         }
 
-        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 2.0f);
+        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 1.5f);
         if (Math.Abs(scale - 1.0f) < 0.01f)
         {
             RestoreHandCounterScale();
@@ -374,6 +424,11 @@ internal static class UiScaleService
         }
 
         ApplyRoomCounterScale(id);
+
+        // Defer a second application so full-rect / anchor-sized nodes whose Size is (0,0)
+        // at _Ready time (because the layout pass hasn't run yet) get their PivotOffset
+        // centred correctly one frame later.
+        Callable.From(() => ApplyRoomCounterScale(id)).CallDeferred();
     }
 
     /// <summary>
@@ -405,13 +460,20 @@ internal static class UiScaleService
         var (container, origScale) = data;
         if (container == null || !GodotObject.IsInstanceValid(container)) return false;
 
+        // Only counter-scale during combat; outside combat ContentScaleSize is vanilla.
+        if (!_inCombat)
+        {
+            container.Scale = origScale;
+            return true;
+        }
+
         if (!TapTheSpireConfig.Current.EnableUiScaling)
         {
             container.Scale = origScale;
             return true;
         }
 
-        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 2.0f);
+        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 1.5f);
         if (Math.Abs(scale - 1.0f) < 0.01f)
         {
             container.Scale = origScale;
@@ -419,11 +481,35 @@ internal static class UiScaleService
         }
 
         var inverse = 1f / scale;
-        container.Scale = origScale * inverse;
-        // Scale from center so content stays centered on screen.
+        // PivotOffset MUST be set before Scale — Godot applies Scale using
+        // the CURRENT PivotOffset, so setting it afterwards has no effect.
         container.PivotOffset = container.Size / 2;
+        container.Scale = origScale * inverse;
 
         return true;
+    }
+
+    /// <summary>
+    /// Restore all tracked overlay containers to their original Scale.
+    /// Called on combat exit — nodes survive but ContentScaleSize returns to vanilla.
+    /// Does NOT clear the dictionary; registrations persist for the next combat.
+    /// </summary>
+    private static void RestoreAllRoomCounterScales()
+    {
+        foreach (var (container, origScale) in _roomCounterScales.Values)
+        {
+            try
+            {
+                if (container != null && GodotObject.IsInstanceValid(container))
+                {
+                    container.Scale = origScale;
+                    container.PivotOffset = Vector2.Zero;
+                }
+            }
+            catch { /* node already freed */ }
+        }
+        if (_roomCounterScales.Count > 0)
+            Log.Debug($"[UiScale] Restored {_roomCounterScales.Count} overlay counter-scales to original.");
     }
 
     /// <summary>
@@ -434,8 +520,9 @@ internal static class UiScaleService
     {
         if (_roomCounterScales.Count > 0)
         {
+            RestoreAllRoomCounterScales();
             _roomCounterScales.Clear();
-            Log.Debug("[UiScale] Cleared room counter-scale tracking.");
+            Log.Debug("[UiScale] Cleared overlay counter-scale tracking.");
         }
     }
 }

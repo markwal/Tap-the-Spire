@@ -3,6 +3,8 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
+using MegaCrit.Sts2.Core.Nodes.Screens;
+using MegaCrit.Sts2.Core.Nodes.Screens.InspectScreens;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using TapTheSpire.Services;
 
@@ -120,9 +122,10 @@ internal static class MainMenuReadyScalePatch
     }
 }
 
-// ── Apply counter-scales when combat room is set up ──
+// ── Apply ContentScaleSize when combat room is set up ──
 // Decompiled: NCombatRoom.OnCombatSetUp fires after UI activates and background loads.
-// Hand counter-scaling must be applied after the combat scene nodes exist.
+// ContentScaleSize is only modified during combat; all other rooms use vanilla scaling
+// so that backgrounds, particle overlays, and event layouts render correctly.
 
 [HarmonyPatch(typeof(NCombatRoom), "OnCombatSetUp")]
 internal static class CombatRoomSetUpScalePatch
@@ -130,7 +133,23 @@ internal static class CombatRoomSetUpScalePatch
     [HarmonyPostfix]
     private static void Postfix()
     {
-        UiScaleService.RefreshNow();
+        UiScaleService.OnCombatEntered();
+    }
+}
+
+// ── Restore vanilla ContentScaleSize when combat room exits ──
+// _ExitTree fires when the node is removed from the scene tree (room transition).
+// By this point, overlay screens (Rewards, CardReward) are already closed.
+// Restoring base scale here means the next room (event, treasure, merchant, rest site)
+// loads with vanilla ContentScaleSize.
+
+[HarmonyPatch(typeof(NCombatRoom), "_ExitTree")]
+internal static class CombatRoomExitScalePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix()
+    {
+        UiScaleService.OnCombatExited();
     }
 }
 
@@ -168,58 +187,54 @@ internal static class CreatureScaleAdjustPostfix
     }
 }
 
-// ── Merchant room: counter-scale SceneContainer so background+characters stay vanilla size ──
-// Decompiled: merchant_room.tscn has SceneContainer as a direct child of MerchantRoom.
-// SceneContainer holds BgContainer (background), CharacterContainer (players), MerchantButton.
-// These should NOT scale with ContentScaleSize — only UI elements (Inventory, ProceedButton) should.
+// ── Scaling strategy: combat rooms only ──
+// ContentScaleSize (UiScale) is applied exclusively during combat via OnCombatEntered/OnCombatExited.
+// All non-combat rooms (events, treasure, merchant, rest sites) use vanilla ContentScaleSize.
+// This ensures backgrounds, particle overlays, Neow, and event layouts render correctly.
+//
+// Only overlay screens that appear DURING combat need counter-scaling:
+//   - InspectRelicScreen: fixed-size Popup (864x864) overflows the reduced virtual canvas
+//   - RewardsScreen: fixed-size Rewards window
+// These overlays are registered at _Ready and counter-scaled only while _inCombat is true.
+// On combat exit, counter-scales are restored to original and ContentScaleSize returns to base.
 
-[HarmonyPatch(typeof(NMerchantRoom), "_Ready")]
-internal static class MerchantRoomReadyScalePatch
+// ── Inspect-relic modal: counter-scale Popup so it doesn't overflow the virtual canvas ──
+// Decompiled: inspect_relic_screen.tscn — Popup node is center-anchored with fixed
+// offsets ±432 / -400..+464 giving a constant size of 864x864 virtual units, designed
+// for a 1920x1080 canvas. At UiScale=1.6 the virtual canvas is 1200x675 and the popup
+// (864 virt → 1382 phys px tall) overflows the screen. Counter-scale by 1/UiScale restores
+// the vanilla 864-physical-pixel appearance. PivotOffset=Size/2 keeps it centered.
+// NInspectRelicScreen.Open() only tweens position and modulate — Scale is unaffected. ✓
+
+[HarmonyPatch(typeof(NInspectRelicScreen), "_Ready")]
+internal static class InspectRelicScreenReadyScalePatch
 {
     [HarmonyPostfix]
-    private static void Postfix(NMerchantRoom __instance)
+    private static void Postfix(NInspectRelicScreen __instance)
     {
-        // SceneContainer is not exposed as a property; find it by name.
-        var sceneContainer = __instance.GetNodeOrNull("SceneContainer") as Control;
-        if (sceneContainer != null && GodotObject.IsInstanceValid(sceneContainer))
-        {
-            UiScaleService.RegisterRoomCounterScale(sceneContainer);
-        }
+        if (!GodotObject.IsInstanceValid(__instance)) return;
+        var popup = __instance.GetNodeOrNull("%Popup") as Control;
+        if (popup != null && GodotObject.IsInstanceValid(popup))
+            UiScaleService.RegisterRoomCounterScale(popup);
     }
 }
 
-// ── Rest site room: counter-scale BgContainer so campfire scene stays vanilla size ──
-// Decompiled: NRestSiteRoom._Ready → BgContainer = GetNode<Control>("BgContainer")
-// BgContainer holds the campfire background and Character_1..4 slots.
+// ── Rewards screen: counter-scale Rewards window so it doesn't overflow the virtual canvas ──
+// Decompiled: rewards_screen.tscn — Rewards node is center-anchored with fixed
+// offsets ±264 / -304..+336 giving a constant size of 526x640 virtual units.
+// At UiScale=1.6 on 1920x1080, physical height = 640*1.6 = 1024px which overflows 1080px.
+// On Steam Deck (800x500 virtual canvas) it also overflows. Counter-scale by 1/UiScale fixes this.
+// NRewardsScreen only tweens modulate on _rewardsWindow — Scale is unaffected. ✓
 
-[HarmonyPatch(typeof(NRestSiteRoom), "_Ready")]
-internal static class RestSiteRoomReadyScalePatch
+[HarmonyPatch(typeof(NRewardsScreen), "_Ready")]
+internal static class RewardsScreenReadyScalePatch
 {
     [HarmonyPostfix]
-    private static void Postfix(NRestSiteRoom __instance)
+    private static void Postfix(NRewardsScreen __instance)
     {
-        var bgContainer = __instance.GetNodeOrNull("BgContainer") as Control;
-        if (bgContainer != null && GodotObject.IsInstanceValid(bgContainer))
-        {
-            UiScaleService.RegisterRoomCounterScale(bgContainer);
-        }
-    }
-}
-
-// ── Event room: counter-scale EventContainer so event layouts stay vanilla size ──
-// Decompiled: NEventRoom._Ready → _eventContainer = GetNode<NSceneContainer>("%EventContainer")
-// EventContainer holds all event layout content.
-
-[HarmonyPatch(typeof(NEventRoom), "_Ready")]
-internal static class EventRoomReadyScalePatch
-{
-    [HarmonyPostfix]
-    private static void Postfix(NEventRoom __instance)
-    {
-        var eventContainer = __instance.GetNodeOrNull("%EventContainer") as Control;
-        if (eventContainer != null && GodotObject.IsInstanceValid(eventContainer))
-        {
-            UiScaleService.RegisterRoomCounterScale(eventContainer);
-        }
+        if (!GodotObject.IsInstanceValid(__instance)) return;
+        var rewards = __instance.GetNodeOrNull("Rewards") as Control;
+        if (rewards != null && GodotObject.IsInstanceValid(rewards))
+            UiScaleService.RegisterRoomCounterScale(rewards);
     }
 }
