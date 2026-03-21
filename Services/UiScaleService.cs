@@ -15,18 +15,46 @@ namespace TapTheSpire.Services;
 /// Decompiled reference: NGame.ApplyDisplaySettings, NGlobalUi.OnWindowChange,
 /// NMainMenu.OnWindowChange — all set ContentScaleSize based on aspect ratio.
 ///
-/// This service intercepts those changes, captures the game's intended base,
-/// and re-applies our scale factor on top.
+/// Scaling lifetime: RUN-WIDE.
+///   ContentScaleSize is applied once when a run starts (NGlobalUi.Initialize)
+///   and restored when returning to the main menu. Every node loaded during the
+///   run renders at the scaled canvas size — GlobalUI (TopBar, relic icons, pause
+///   menu, map, smithing, deck view) always appears larger. ✓
+///
+/// Problem: Non-combat rooms (event, merchant, rest-site, treasure) use
+///   BgContainer with anchors_preset=8 (center-anchored) and fixed offsets, e.g.
+///   offset_left=-970. At ContentScaleSize=1280×720 those fixed offsets produce the
+///   same 2560-unit-wide background but with each virtual unit now 1.5× physical
+///   → background physically stretches to 3840px, completely overflowing the screen.
+///
+/// Solution: Non-combat room root counter-scaling.
+///   Each non-combat room scene root (NMerchantRoom, NEventRoom, NRestSiteRoom,
+///   NTreasureRoom) is a full-rect Control (anchors_preset=15) that fills the
+///   virtual canvas. In its _Ready postfix we set:
+///     PivotOffset = Size / 2   (virtual canvas center)
+///     Scale       = Vector2(1/uiScale, 1/uiScale)
+///   This scales all room content — backgrounds AND in-room UI — uniformly around
+///   the virtual canvas center. The physical result exactly matches vanilla positions:
+///     physical_pos = virtual_pos × (physical_screen / virtual_canvas)
+///   For a center-anchored BgContainer at 1280×720 virtual, center = (950, 440).
+///   After room counter-scale by 0.667 from (640, 360) (canvas center):
+///     virtual_center = (640 + (950−640)×0.667, 360 + (440−360)×0.667) = (847, 413)
+///     physical_center = (847×1.5, 413×1.5) = (1270, 620)  ← same as vanilla ✓
+///   GlobalUI nodes (NGlobalUi → TopBar, MapScreen, PauseMenu) live in a separate
+///   branch of the scene tree and are NEVER counter-scaled → they stay bigger. ✓
 ///
 /// Counter-scaling strategy:
+///   - Non-combat room roots: see above. Applied in _Ready postfix per room.
 ///   - Creature containers (AllyContainer, EnemyContainer): handled via Harmony
 ///     postfix on NCombatRoom.AdjustCreatureScaleForAspectRatio — multiplies
-///     vanilla's Scale by inverse AFTER vanilla sets it. This survives SizeChanged.
-///   - Hand cards (CardHolderContainer): counter-scaled here in ApplyHandCounterScale.
-///   - Background (BgContainer): NOT counter-scaled — fills viewport via anchors.
-///   - VFX containers: NOT counter-scaled — aligned with viewport.
-///   - Combat cards already have a separate CombatCardScale slider
-///     managed by FlatHandLayoutService.
+///     vanilla's Scale by inverse AFTER vanilla sets it. Vanilla calls this
+///     EXPLICITLY in NCombatRoom._Ready (line 174) — since ContentScaleSize is
+///     already reduced when _Ready runs, the postfix fires without SizeChanged. ✓
+///   - Hand cards (CardHolderContainer): counter-scaled in ApplyHandCounterScale.
+///     Applied from CombatRoomSetUpScalePatch (when hand nodes exist).
+///   - InspectRelicScreen Popup / RewardsScreen Rewards: fixed-pixel modals that
+///     overflow the reduced canvas — counter-scaled via RegisterRoomCounterScale.
+///     Registrations persist for the whole run (ContentScaleSize always active).
 ///
 /// Does NOT own safe-area margin logic — that lives in SafeAreaService.
 /// Does NOT contain feature state (combat tap, hand layout, etc.).
@@ -48,23 +76,9 @@ internal static class UiScaleService
     // Defaults to true — we only enable scaling once a run starts (NGlobalUi.Initialize).
     private static bool _mainMenuActive = true;
 
-    // Whether we're currently inside a combat room. ContentScaleSize is only modified
-    // during combat; all other rooms use vanilla viewport scaling so backgrounds,
-    // particle overlays, and event layouts render correctly.
+    // Whether we're currently inside a combat room.
+    // Used to gate hand-card counter-scaling and creature inverse factor.
     private static bool _inCombat;
-
-    // Whether the map screen is currently open. ContentScaleSize is applied while the
-    // map is open so the UI scales correctly during map navigation.
-    private static bool _mapOpen;
-
-    // Whether the smithing (deck upgrade) screen is currently open.
-    // ContentScaleSize is applied while the screen is active.
-    // Decompiled ref: NDeckUpgradeSelectScreen.ShowScreen → NOverlayStack.Instance.Push.
-    private static bool _smithingOpen;
-
-    // Whether the deck view screen is currently open.
-    // Decompiled ref: NDeckViewScreen.ShowScreen → NCapstoneContainer.Instance.Open.
-    private static bool _deckOpen;
 
     // Counter-scale tracking for CardHolderContainer (player hand).
     // Keyed by Godot InstanceId → original Scale value.
@@ -127,9 +141,6 @@ internal static class UiScaleService
     {
         _mainMenuActive = true;
         _inCombat = false;
-        _mapOpen = false;
-        _smithingOpen = false;
-        _deckOpen = false;
         Log.Debug("[UiScale] Main menu entered → suspending content scaling.");
 
         // Remove hand counter-scale (combat nodes are about to be freed).
@@ -156,203 +167,78 @@ internal static class UiScaleService
     }
 
     /// <summary>
-    /// Called when leaving the main menu (run starts loading).
-    /// Does NOT apply ContentScaleSize — scaling only activates on combat entry.
+    /// Called when a run starts (NGlobalUi.Initialize fires).
+    /// Applies ContentScaleSize immediately so every room and screen that loads
+    /// during the run sees the already-reduced canvas in its _Ready.
+    /// GlobalUI (TopBar, pause menu, map, smithing, deck view) stays scaled.
+    /// Non-combat room roots are separately counter-scaled in their own _Ready.
+    /// Decompiled reference: NGlobalUi.Initialize is called once at run start.
     /// </summary>
     public static void OnMainMenuExited()
     {
         _mainMenuActive = false;
-        Log.Debug("[UiScale] Main menu exited → scaling will activate on combat entry.");
-    }
-
-    /// <summary>
-    /// Called before the deck view screen enters the tree (prefix on ShowScreen).
-    /// Decompiled reference: NDeckViewScreen.ShowScreen → NCapstoneContainer.Instance.Open
-    /// → AddChildSafely → _EnterTree → _Ready. ContentScaleSize must change before the
-    /// screen enters the tree so initial layout runs on the already-reduced canvas.
-    /// </summary>
-    public static void OnDeckViewScreenOpened()
-    {
-        _deckOpen = true;
-        Log.Debug("[UiScale] Deck view screen opened → applying content scaling.");
+        Log.Debug("[UiScale] Run started → applying run-wide content scaling.");
 
         var window = (Engine.GetMainLoop() as SceneTree)?.Root;
-        if (window == null) return;
-
-        ApplyContentScale(window);
+        if (window != null) ApplyContentScale(window);
     }
 
     /// <summary>
-    /// Called when the deck view screen exits the tree.
-    /// Decompiled reference: NDeckViewScreen._ExitTree.
-    /// Restores vanilla ContentScaleSize unless another scaled screen is still active.
-    /// </summary>
-    public static void OnDeckViewScreenClosed()
-    {
-        _deckOpen = false;
-        Log.Debug("[UiScale] Deck view screen closed → restoring vanilla scaling.");
-
-        if (_inCombat) return;
-        if (_mapOpen) return;
-        if (_smithingOpen) return;
-
-        if (_lastAppliedScaleSize == Vector2I.Zero) return;
-
-        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
-        if (window == null || _baseContentScaleSize == Vector2I.Zero) return;
-
-        _applying = true;
-        try
-        {
-            window.ContentScaleSize = _baseContentScaleSize;
-            _lastAppliedScaleSize = Vector2I.Zero;
-            Log.Debug($"[UiScale] Restored base after deck view close: {_baseContentScaleSize}");
-        }
-        finally
-        {
-            _applying = false;
-        }
-    }
-
-    /// <summary>
-    /// Called when the smithing (deck upgrade select) screen enters the scene tree.
-    /// Decompiled reference: NDeckUpgradeSelectScreen.ShowScreen → NOverlayStack.Instance.Push
-    /// → _EnterTree fires before _Ready. Applies ContentScaleSize for the smithing screen.
-    /// </summary>
-    public static void OnSmithingScreenOpened()
-    {
-        _smithingOpen = true;
-        Log.Debug("[UiScale] Smithing screen opened → applying content scaling.");
-
-        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
-        if (window == null) return;
-
-        ApplyContentScale(window);
-    }
-
-    /// <summary>
-    /// Called when the smithing screen exits the scene tree.
-    /// Restores vanilla ContentScaleSize unless currently in combat.
-    /// Decompiled reference: NDeckUpgradeSelectScreen exits tree when popped from NOverlayStack.
-    /// </summary>
-    public static void OnSmithingScreenClosed()
-    {
-        _smithingOpen = false;
-        Log.Debug("[UiScale] Smithing screen closed → restoring vanilla scaling.");
-
-        // If in combat, combat owns ContentScaleSize — don't touch it.
-        if (_inCombat) return;
-        if (_mapOpen) return;
-        if (_deckOpen) return;
-
-        if (_lastAppliedScaleSize == Vector2I.Zero) return;
-
-        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
-        if (window == null || _baseContentScaleSize == Vector2I.Zero) return;
-
-        _applying = true;
-        try
-        {
-            window.ContentScaleSize = _baseContentScaleSize;
-            _lastAppliedScaleSize = Vector2I.Zero;
-            Log.Debug($"[UiScale] Restored base after smithing close: {_baseContentScaleSize}");
-        }
-        finally
-        {
-            _applying = false;
-        }
-    }
-
-    /// <summary>
-    /// Called when the map screen opens. Applies ContentScaleSize for map navigation.
-    /// Decompiled reference: NMapScreen.Open() sets IsOpen = true and emits SignalName.Opened.
-    /// </summary>
-    public static void OnMapScreenOpened()
-    {
-        _mapOpen = true;
-        Log.Debug("[UiScale] Map screen opened → applying content scaling.");
-
-        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
-        if (window == null) return;
-
-        ApplyContentScale(window);
-    }
-
-    /// <summary>
-    /// Called when the map screen closes. Restores vanilla ContentScaleSize
-    /// unless currently in combat (combat manages its own restoration).
-    /// Decompiled reference: NMapScreen.Close() sets IsOpen = false and emits SignalName.Closed.
-    /// </summary>
-    public static void OnMapScreenClosed()
-    {
-        _mapOpen = false;
-        Log.Debug("[UiScale] Map screen closed → restoring vanilla scaling.");
-
-        // If in combat, combat owns the ContentScaleSize — don't touch it.
-        if (_inCombat) return;
-
-        if (_lastAppliedScaleSize == Vector2I.Zero) return;
-
-        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
-        if (window == null || _baseContentScaleSize == Vector2I.Zero) return;
-
-        _applying = true;
-        try
-        {
-            window.ContentScaleSize = _baseContentScaleSize;
-            _lastAppliedScaleSize = Vector2I.Zero;
-            Log.Debug($"[UiScale] Restored base after map close: {_baseContentScaleSize}");
-        }
-        finally
-        {
-            _applying = false;
-        }
-    }
-
-    /// <summary>
-    /// Called when a combat room is set up. Applies ContentScaleSize.
-    /// Only combat rooms receive viewport scaling; all other rooms use vanilla
-    /// sizing so that backgrounds, particle overlays, and event layouts render correctly.
+    /// Called when the combat room enters the tree (_EnterTree, before _Ready).
+    /// ContentScaleSize is already applied from run start. Sets _inCombat = true
+    /// so GetCreatureInverseFactor() returns the correct value when NCombatRoom._Ready
+    /// calls AdjustCreatureScaleForAspectRatio() at line 174 (direct call, not SizeChanged).
     /// </summary>
     public static void OnCombatEntered()
     {
         _inCombat = true;
-        Log.Debug("[UiScale] Combat entered → applying content scaling.");
-
-        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
-        if (window == null) return;
-
-        ApplyContentScale(window);
+        Log.Debug("[UiScale] Combat entered → creature/hand counter-scaling enabled.");
     }
 
     /// <summary>
     /// Called when the combat room exits the tree (room transition).
-    /// Restores vanilla ContentScaleSize and removes counter-scales.
+    /// ContentScaleSize stays reduced for the whole run — the next room will
+    /// counter-scale its own root in _Ready if it's a non-combat room.
     /// </summary>
     public static void OnCombatExited()
     {
         _inCombat = false;
-        Log.Debug("[UiScale] Combat exited → restoring vanilla scaling.");
-
         RestoreHandCounterScale();
-        RestoreAllRoomCounterScales();
+        Log.Debug("[UiScale] Combat exited → cleared hand counter-scale tracking.");
+    }
 
-        if (_lastAppliedScaleSize == Vector2I.Zero) return;
+    // ── Non-combat room root counter-scaling ──
+    // ContentScaleSize is active for the whole run, which zooms non-combat room content.
+    // We counter-scale the room root from the virtual canvas center by 1/uiScale so
+    // backgrounds and in-room UI render at the same physical size as vanilla.
+    // GlobalUI lives in a separate scene-tree branch and is NOT affected. ✓
+    //
+    // Called from Harmony _Ready postfixes on:
+    //   NMerchantRoom, NEventRoom, NRestSiteRoom, NTreasureRoom
+    //
+    // PivotOffset = Size/2 uses the room root's size, which equals the virtual canvas
+    // size because the room root is full-rect anchored (anchors_preset=15). Deferred
+    // call is used because Size may be (0,0) until the layout pass completes.
 
-        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
-        if (window == null || _baseContentScaleSize == Vector2I.Zero) return;
+    public static void ApplyNonCombatRoomCounterScale(Control roomRoot)
+    {
+        if (!GodotObject.IsInstanceValid(roomRoot)) return;
+        if (!TapTheSpireConfig.Current.EnableUiScaling) return;
 
-        _applying = true;
-        try
+        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 1.5f);
+        if (Math.Abs(scale - 1.0f) < 0.01f) return;
+
+        var inverse = 1f / scale;
+
+        // Deferred: Size is (0,0) at the time _Ready fires before the layout pass.
+        Callable.From(() =>
         {
-            window.ContentScaleSize = _baseContentScaleSize;
-            _lastAppliedScaleSize = Vector2I.Zero;
-            Log.Debug($"[UiScale] Restored base after combat: {_baseContentScaleSize}");
-        }
-        finally
-        {
-            _applying = false;
-        }
+            if (!GodotObject.IsInstanceValid(roomRoot)) return;
+            roomRoot.PivotOffset = roomRoot.Size / 2;
+            roomRoot.Scale = new Vector2(inverse, inverse);
+            Log.Debug($"[UiScale] Non-combat room root counter-scaled: {roomRoot.Name} " +
+                      $"size={roomRoot.Size} pivot={roomRoot.PivotOffset} scale={inverse:F3}");
+        }).CallDeferred();
     }
 
     // ── ContentScaleSize application ──
@@ -361,7 +247,7 @@ internal static class UiScaleService
     {
         if (_baseContentScaleSize == Vector2I.Zero) return;
         if (_mainMenuActive) return;
-        if (!_inCombat && !_mapOpen && !_smithingOpen && !_deckOpen) return;
+        // ContentScaleSize is active for the entire run (set at OnMainMenuExited).
 
         if (!TapTheSpireConfig.Current.EnableUiScaling)
         {
@@ -441,34 +327,32 @@ internal static class UiScaleService
     // ContentScaleSize affects everything globally. To keep specific elements at
     // their vanilla apparent size, targeted counter-scaling is applied:
     //
+    // Non-combat room roots (NMerchantRoom, NEventRoom, NRestSiteRoom, NTreasureRoom):
+    //   Counter-scaled in _Ready postfix via ApplyNonCombatRoomCounterScale (above).
+    //   Room root is full-rect Control (anchors_preset=15). Scale from canvas center
+    //   (PivotOffset = Size/2) by 1/uiScale exactly recovers vanilla physical positions.
+    //
     // Creatures (AllyContainer, EnemyContainer):
     //   Handled by Harmony postfix on NCombatRoom.AdjustCreatureScaleForAspectRatio.
-    //   Vanilla resets these containers' Scale on every SizeChanged signal, so a
-    //   postfix is the only reliable way to multiply in the inverse AFTER vanilla.
-    //   See CreatureScaleAdjustPostfix in UiScalePatches.cs.
+    //   Vanilla calls this method directly in _Ready (line 174) AND on SizeChanged.
+    //   Since ContentScaleSize is already set at run start, it fires via _Ready's
+    //   direct call — no SizeChanged needed. _inCombat must be true at that point.
     //
     // Hand cards (CardHolderContainer):
-    //   Counter-scaled here. CardHolderContainer is bottom-center anchored inside
-    //   NPlayerHand. Scaling from its origin (0,0) compresses cards toward
-    //   bottom-center of the screen, which is natural for the hand's position.
-    //   Decompiled: NPlayerHand.CardHolderContainer is a public Control property.
+    //   Counter-scaled here. Applied from CombatRoomSetUpScalePatch.
     //
-    // Background (BgContainer): NOT counter-scaled.
-    //   BgContainer is a CHILD of CombatSceneContainer (center-anchored).
-    //   It fills the viewport via anchors regardless of ContentScaleSize.
-    //
-    // VFX containers: NOT counter-scaled.
-    //   BackCombatVfxContainer (Node2D) and CombatVfxContainer (Control) stay
-    //   aligned with the viewport for consistent VFX positioning.
+    // InspectRelicScreen Popup / RewardsScreen Rewards:
+    //   Registered via RegisterRoomCounterScale in _Ready postfix. Counter-scaled
+    //   for the whole run (ContentScaleSize always active during run).
 
     /// <summary>
     /// Returns the inverse scale factor for creature counter-scaling.
-    /// Called by the Harmony postfix on AdjustCreatureScaleForAspectRatio.
-    /// Returns 1.0 if scaling is disabled or scale ≈ 1.0.
+    /// Called by the Harmony postfix on NCombatRoom.AdjustCreatureScaleForAspectRatio.
+    /// Returns 1.0 if not in combat, scaling is disabled, or scale ≈ 1.0.
     /// </summary>
     public static float GetCreatureInverseFactor()
     {
-        if (!_inCombat) return 1f;
+        if (!_inCombat) return 1f; // only counter-scale during combat
         if (!TapTheSpireConfig.Current.EnableUiScaling) return 1f;
 
         var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 1.5f);
@@ -619,13 +503,6 @@ internal static class UiScaleService
 
         var (container, origScale) = data;
         if (container == null || !GodotObject.IsInstanceValid(container)) return false;
-
-        // Only counter-scale during combat; outside combat ContentScaleSize is vanilla.
-        if (!_inCombat)
-        {
-            container.Scale = origScale;
-            return true;
-        }
 
         if (!TapTheSpireConfig.Current.EnableUiScaling)
         {
