@@ -53,6 +53,10 @@ internal static class UiScaleService
     // particle overlays, and event layouts render correctly.
     private static bool _inCombat;
 
+    // Whether the map screen is currently open. ContentScaleSize is applied while the
+    // map is open so the UI scales correctly during map navigation.
+    private static bool _mapOpen;
+
     // Counter-scale tracking for CardHolderContainer (player hand).
     // Keyed by Godot InstanceId → original Scale value.
     private static readonly Dictionary<ulong, Vector2> _handCounterScaleOriginals = new();
@@ -114,6 +118,7 @@ internal static class UiScaleService
     {
         _mainMenuActive = true;
         _inCombat = false;
+        _mapOpen = false;
         Log.Debug("[UiScale] Main menu entered → suspending content scaling.");
 
         // Remove hand counter-scale (combat nodes are about to be freed).
@@ -147,6 +152,52 @@ internal static class UiScaleService
     {
         _mainMenuActive = false;
         Log.Debug("[UiScale] Main menu exited → scaling will activate on combat entry.");
+    }
+
+    /// <summary>
+    /// Called when the map screen opens. Applies ContentScaleSize for map navigation.
+    /// Decompiled reference: NMapScreen.Open() sets IsOpen = true and emits SignalName.Opened.
+    /// </summary>
+    public static void OnMapScreenOpened()
+    {
+        _mapOpen = true;
+        Log.Debug("[UiScale] Map screen opened → applying content scaling.");
+
+        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
+        if (window == null) return;
+
+        ApplyContentScale(window);
+    }
+
+    /// <summary>
+    /// Called when the map screen closes. Restores vanilla ContentScaleSize
+    /// unless currently in combat (combat manages its own restoration).
+    /// Decompiled reference: NMapScreen.Close() sets IsOpen = false and emits SignalName.Closed.
+    /// </summary>
+    public static void OnMapScreenClosed()
+    {
+        _mapOpen = false;
+        Log.Debug("[UiScale] Map screen closed → restoring vanilla scaling.");
+
+        // If in combat, combat owns the ContentScaleSize — don't touch it.
+        if (_inCombat) return;
+
+        if (_lastAppliedScaleSize == Vector2I.Zero) return;
+
+        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
+        if (window == null || _baseContentScaleSize == Vector2I.Zero) return;
+
+        _applying = true;
+        try
+        {
+            window.ContentScaleSize = _baseContentScaleSize;
+            _lastAppliedScaleSize = Vector2I.Zero;
+            Log.Debug($"[UiScale] Restored base after map close: {_baseContentScaleSize}");
+        }
+        finally
+        {
+            _applying = false;
+        }
     }
 
     /// <summary>
@@ -201,7 +252,7 @@ internal static class UiScaleService
     {
         if (_baseContentScaleSize == Vector2I.Zero) return;
         if (_mainMenuActive) return;
-        if (!_inCombat) return;
+        if (!_inCombat && !_mapOpen) return;
 
         if (!TapTheSpireConfig.Current.EnableUiScaling)
         {

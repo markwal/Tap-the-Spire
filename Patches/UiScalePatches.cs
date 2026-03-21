@@ -6,6 +6,7 @@ using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.InspectScreens;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
+using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using TapTheSpire.Services;
 
 namespace TapTheSpire.Patches;
@@ -122,13 +123,17 @@ internal static class MainMenuReadyScalePatch
     }
 }
 
-// ── Apply ContentScaleSize when combat room is set up ──
-// Decompiled: NCombatRoom.OnCombatSetUp fires after UI activates and background loads.
-// ContentScaleSize is only modified during combat; all other rooms use vanilla scaling
-// so that backgrounds, particle overlays, and event layouts render correctly.
+// ── Apply ContentScaleSize when combat room ENTERS the tree (before _Ready) ──
+// Decompiled: NCombatRoom._EnterTree fires before _Ready. Pile buttons (NDrawPileButton,
+// NDiscardPileButton, NExhaustPileButton) call SetAnimInOutPositions() in _Ready, which
+// captures `base.Position` as _showPosition. This position is anchored relative to the
+// current virtual canvas size. If ContentScaleSize changes AFTER _Ready, the saved
+// _showPosition is off-screen (e.g., y=955 in a 700-high canvas at UiScale=1.5).
+// By changing ContentScaleSize in _EnterTree (before _Ready), the pile buttons
+// capture their positions relative to the REDUCED canvas and AnimIn works correctly.
 
-[HarmonyPatch(typeof(NCombatRoom), "OnCombatSetUp")]
-internal static class CombatRoomSetUpScalePatch
+[HarmonyPatch(typeof(NCombatRoom), "_EnterTree")]
+internal static class CombatRoomEnterTreeScalePatch
 {
     [HarmonyPostfix]
     private static void Postfix()
@@ -137,11 +142,25 @@ internal static class CombatRoomSetUpScalePatch
     }
 }
 
-// ── Restore vanilla ContentScaleSize when combat room exits ──
-// _ExitTree fires when the node is removed from the scene tree (room transition).
-// By this point, overlay screens (Rewards, CardReward) are already closed.
-// Restoring base scale here means the next room (event, treasure, merchant, rest site)
-// loads with vanilla ContentScaleSize.
+// ── Re-apply hand counter-scale after OnCombatSetUp (hand nodes now exist) ──
+// ContentScaleSize is already reduced from _EnterTree. RefreshNow re-runs
+// ApplyHandCounterScale now that NCombatRoom.Ui?.Hand is available.
+
+[HarmonyPatch(typeof(NCombatRoom), "OnCombatSetUp")]
+internal static class CombatRoomSetUpScalePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix()
+    {
+        UiScaleService.RefreshNow();
+    }
+}
+
+// ── Restore vanilla ContentScaleSize when combat room exits the tree ──
+// _ExitTree fires when NCombatRoom is removed from the scene tree (room transition).
+// The next room (event, treasure, etc.) loads with vanilla ContentScaleSize.
+// Note: CombatCreatureOffsetPatches.cs ALSO patches _ExitTree (for creature offset reset).
+// Harmony supports multiple postfixes on the same method; both run independently.
 
 [HarmonyPatch(typeof(NCombatRoom), "_ExitTree")]
 internal static class CombatRoomExitScalePatch
@@ -236,5 +255,36 @@ internal static class RewardsScreenReadyScalePatch
         var rewards = __instance.GetNodeOrNull("Rewards") as Control;
         if (rewards != null && GodotObject.IsInstanceValid(rewards))
             UiScaleService.RegisterRoomCounterScale(rewards);
+    }
+}
+
+// ── Map screen: apply ContentScaleSize scaling while the map is open ──
+// Decompiled: NMapScreen.Open(bool isOpenedFromTopBar = false) sets IsOpen = true
+// and emits SignalName.Opened. Postfix fires after Open() finishes initialising state.
+// NMapScreen.Close(bool animateOut = true) sets IsOpen = false; emits SignalName.Closed.
+// Postfix on Close fires after IsOpen = false — we track our own _mapOpen flag.
+//
+// The map is part of NGlobalUi (NRun.Instance.GlobalUi.MapScreen) and sits on top
+// of all rooms. Scaling ContentScaleSize here enlarges the entire UI including
+// the map, top bar, and any overlays visible while the map is open.
+// On close, vanilla ContentScaleSize is restored (unless we're still in combat).
+
+[HarmonyPatch(typeof(NMapScreen), "Open")]
+internal static class MapScreenOpenScalePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix()
+    {
+        UiScaleService.OnMapScreenOpened();
+    }
+}
+
+[HarmonyPatch(typeof(NMapScreen), "Close")]
+internal static class MapScreenCloseScalePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix()
+    {
+        UiScaleService.OnMapScreenClosed();
     }
 }
