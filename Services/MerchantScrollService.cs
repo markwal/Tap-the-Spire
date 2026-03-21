@@ -73,7 +73,10 @@ internal static class MerchantScrollService
         if (_scrollTarget == null) return;
 
         var viewportHeight = _scrollTarget.GetViewportRect().Size.Y;
-        var contentBottom = _openY + _scrollTarget.Size.Y;
+        // Use visual (scaled) height. PivotOffset.Y=0 means the carpet scales
+        // downward from openY, so visual bottom = openY + Size.Y * Scale.Y.
+        var visualHeight = _scrollTarget.Size.Y * _scrollTarget.Scale.Y;
+        var contentBottom = _openY + visualHeight;
 
         // How much content overflows below viewport bottom
         var overflow = contentBottom - viewportHeight;

@@ -1,6 +1,7 @@
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
+using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
 using TapTheSpire.Services;
 
 namespace TapTheSpire.Patches;
@@ -82,5 +83,86 @@ internal static class TreasureRoomReadyCounterScalePatch
     {
         if (!GodotObject.IsInstanceValid(__instance)) return;
         UiScaleService.ApplyNonCombatRoomCounterScale(__instance);
+    }
+}
+
+// ── Merchant SlotsContainer (carpet) scaling ──
+// The MerchantRoom root is counter-scaled by 1/uiScale. Scaling SlotsContainer
+// by uiScale cancels the inherited counter-scale, making the carpet appear larger.
+//
+// Hidden-state invariant:
+//   Vanilla hides the carpet at Position.Y=-1000, relying on Size.Y≈978 so the
+//   visual bottom is -22 (just off-screen). With Scale=s the visual bottom becomes
+//   -1000 + Size.Y*s e.g. -1000+1467=467 at s=1.5 — visible. We therefore move
+//   the hidden position to -(Size.Y*s)-10 so visual bottom ≈ -10 (hidden).
+//
+// Lifecycle:
+//   _Ready:  apply scale + hidden-Y compensation (deferred for layout pass)
+//   Open():  PREFIX ensures hidden-Y before .FromCurrent() tween starts
+//   Close(): POSTFIX overrides close tween target from -1000 to hidden-Y so the
+//            carpet slides fully off-screen. Our tween is created AFTER the game's
+//            parallel tween, so it wins the position property each frame.
+//
+// Decompiled references:
+//   NMerchantInventory._Ready   → _slotsContainer.Position.Y = -1000f
+//   NMerchantInventory.Open()   → DoOpenAnimation: TweenProperty position:y → 80f 0.7s .FromCurrent()
+//   NMerchantInventory.Close()  → TweenProperty position:y → -1000f 0.5s EaseOut Cubic .FromCurrent()
+
+[HarmonyPatch(typeof(NMerchantInventory), "_Ready")]
+internal static class MerchantInventoryReadyScalePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix(NMerchantInventory __instance)
+    {
+        if (!GodotObject.IsInstanceValid(__instance)) return;
+        var slotsContainer = __instance.GetNodeOrNull<Control>("%SlotsContainer");
+        if (slotsContainer == null || !GodotObject.IsInstanceValid(slotsContainer)) return;
+        UiScaleService.ApplyMerchantSlotsContainerScale(slotsContainer);
+    }
+}
+
+// Ensure hidden-Y is set before the open tween starts (.FromCurrent() reads it).
+[HarmonyPatch(typeof(NMerchantInventory), "Open")]
+internal static class MerchantInventoryOpenScalePreparePatch
+{
+    [HarmonyPrefix]
+    private static void Prefix(NMerchantInventory __instance)
+    {
+        if (!GodotObject.IsInstanceValid(__instance)) return;
+        if (!TapTheSpire.Config.TapTheSpireConfig.Current.EnableUiScaling) return;
+        var scale = Math.Clamp(TapTheSpire.Config.TapTheSpireConfig.Current.UiScale, 0.5f, 1.5f);
+        if (Math.Abs(scale - 1.0f) < 0.01f) return;
+        var slotsContainer = __instance.GetNodeOrNull<Control>("%SlotsContainer");
+        if (slotsContainer == null || !GodotObject.IsInstanceValid(slotsContainer)) return;
+        if (slotsContainer.Size.Y > 0)
+        {
+            var hiddenY = -(slotsContainer.Size.Y * scale) - 10f;
+            slotsContainer.Position = new Vector2(slotsContainer.Position.X, hiddenY);
+        }
+    }
+}
+
+// Override close tween to slide carpet fully off-screen instead of to -1000.
+[HarmonyPatch(typeof(NMerchantInventory), "Close")]
+internal static class MerchantInventoryCloseScalePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix(NMerchantInventory __instance)
+    {
+        if (!GodotObject.IsInstanceValid(__instance)) return;
+        if (!TapTheSpire.Config.TapTheSpireConfig.Current.EnableUiScaling) return;
+        var scale = Math.Clamp(TapTheSpire.Config.TapTheSpireConfig.Current.UiScale, 0.5f, 1.5f);
+        if (Math.Abs(scale - 1.0f) < 0.01f) return;
+        var slotsContainer = __instance.GetNodeOrNull<Control>("%SlotsContainer");
+        if (slotsContainer == null || !GodotObject.IsInstanceValid(slotsContainer)) return;
+        var hiddenY = -(slotsContainer.Size.Y * scale) - 10f;
+        // Match game's Close duration/ease. Our tween is created after game's
+        // parallel tween so it overwrites position:y each frame.
+        __instance.CreateTween()
+            .TweenProperty(slotsContainer, "position:y", (Variant)hiddenY, 0.5)
+            .SetEase(Tween.EaseType.Out)
+            .SetTrans(Tween.TransitionType.Cubic)
+            .FromCurrent();
+        Log.Debug($"[UiScale] Merchant Close: override tween → hiddenY={hiddenY:F0}");
     }
 }

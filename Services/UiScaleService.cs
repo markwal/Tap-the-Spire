@@ -241,6 +241,46 @@ internal static class UiScaleService
         }).CallDeferred();
     }
 
+    // ── Merchant SlotsContainer (carpet) scaling ──
+    // The MerchantRoom root is counter-scaled by 1/uiScale, so the carpet appears
+    // at vanilla size. Applying scale=uiScale here on the SlotsContainer cancels
+    // the inherited counter-scale, making the carpet appear s× vanilla physically
+    // — the same "bigger" effect that ContentScaleSize provides for GlobalUI.
+    //
+    // PivotOffset.Y = 0 (scale from top edge) so the open animation's target
+    // Position.Y=80 stays valid and the carpet grows downward. The MerchantScrollService
+    // RecalculateLimits uses the visual height (Size.Y * Scale.Y) to compute the
+    // correct scroll limit for the larger carpet.
+    //
+    // Decompiled reference: NMerchantInventory._Ready → _slotsContainer = "%SlotsContainer"
+    //   NMerchantInventory.Open → animates Position.Y to 80f (const _openPosition)
+
+    public static void ApplyMerchantSlotsContainerScale(Control slotsContainer)
+    {
+        if (!GodotObject.IsInstanceValid(slotsContainer)) return;
+        if (!TapTheSpireConfig.Current.EnableUiScaling) return;
+
+        var scale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 1.5f);
+        if (Math.Abs(scale - 1.0f) < 0.01f) return;
+
+        Callable.From(() =>
+        {
+            if (!GodotObject.IsInstanceValid(slotsContainer)) return;
+            // PivotOffset.Y=0: scale from top so the open Y=80 is preserved and
+            // overflow grows downward — compatible with MerchantScrollService.
+            slotsContainer.PivotOffset = new Vector2(slotsContainer.Size.X / 2f, 0f);
+            slotsContainer.Scale = new Vector2(scale, scale);
+            // Compensate hidden position: at Y=-1000 with scale>1 the carpet's
+            // scaled bottom intrudes into the viewport. Move to -(Size.Y*scale)-10
+            // so the visual bottom is just off-screen. Open() and Close() patches
+            // maintain this invariant around animations.
+            var hiddenY = -(slotsContainer.Size.Y * scale) - 10f;
+            slotsContainer.Position = new Vector2(slotsContainer.Position.X, hiddenY);
+            Log.Debug($"[UiScale] Merchant SlotsContainer scaled: size={slotsContainer.Size} " +
+                      $"pivot={slotsContainer.PivotOffset} scale={scale:F3} hiddenY={hiddenY:F0}");
+        }).CallDeferred();
+    }
+
     // ── ContentScaleSize application ──
 
     private static void ApplyContentScale(Window window)
