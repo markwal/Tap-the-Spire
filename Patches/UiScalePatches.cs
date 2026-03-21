@@ -290,6 +290,32 @@ internal static class MapScreenCloseScalePatch
     }
 }
 
+// ── Deck view screen: apply ContentScaleSize scaling while open ──
+// Decompiled: NDeckViewScreen.ShowScreen → NCapstoneContainer.Instance.Open → AddChildSafely.
+// NDeckViewScreen overrides both _EnterTree and _ExitTree (lines 96/103).
+// PREFIX on ShowScreen applies ContentScaleSize BEFORE the screen enters the tree,
+// so the initial layout runs on the already-reduced canvas (same pattern as smithing).
+
+[HarmonyPatch(typeof(NDeckViewScreen), "ShowScreen")]
+internal static class DeckViewScreenShowScalePatch
+{
+    [HarmonyPrefix]
+    private static void Prefix()
+    {
+        UiScaleService.OnDeckViewScreenOpened();
+    }
+}
+
+[HarmonyPatch(typeof(NDeckViewScreen), "_ExitTree")]
+internal static class DeckViewScreenExitTreeScalePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix()
+    {
+        UiScaleService.OnDeckViewScreenClosed();
+    }
+}
+
 // ── Smithing (deck upgrade) screen: apply ContentScaleSize scaling while open ──
 // Decompiled: NDeckUpgradeSelectScreen.ShowScreen instantiates the screen and
 // calls NOverlayStack.Instance.Push — this fires _EnterTree then _Ready.

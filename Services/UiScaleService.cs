@@ -62,6 +62,10 @@ internal static class UiScaleService
     // Decompiled ref: NDeckUpgradeSelectScreen.ShowScreen → NOverlayStack.Instance.Push.
     private static bool _smithingOpen;
 
+    // Whether the deck view screen is currently open.
+    // Decompiled ref: NDeckViewScreen.ShowScreen → NCapstoneContainer.Instance.Open.
+    private static bool _deckOpen;
+
     // Counter-scale tracking for CardHolderContainer (player hand).
     // Keyed by Godot InstanceId → original Scale value.
     private static readonly Dictionary<ulong, Vector2> _handCounterScaleOriginals = new();
@@ -125,6 +129,7 @@ internal static class UiScaleService
         _inCombat = false;
         _mapOpen = false;
         _smithingOpen = false;
+        _deckOpen = false;
         Log.Debug("[UiScale] Main menu entered → suspending content scaling.");
 
         // Remove hand counter-scale (combat nodes are about to be freed).
@@ -161,6 +166,55 @@ internal static class UiScaleService
     }
 
     /// <summary>
+    /// Called before the deck view screen enters the tree (prefix on ShowScreen).
+    /// Decompiled reference: NDeckViewScreen.ShowScreen → NCapstoneContainer.Instance.Open
+    /// → AddChildSafely → _EnterTree → _Ready. ContentScaleSize must change before the
+    /// screen enters the tree so initial layout runs on the already-reduced canvas.
+    /// </summary>
+    public static void OnDeckViewScreenOpened()
+    {
+        _deckOpen = true;
+        Log.Debug("[UiScale] Deck view screen opened → applying content scaling.");
+
+        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
+        if (window == null) return;
+
+        ApplyContentScale(window);
+    }
+
+    /// <summary>
+    /// Called when the deck view screen exits the tree.
+    /// Decompiled reference: NDeckViewScreen._ExitTree.
+    /// Restores vanilla ContentScaleSize unless another scaled screen is still active.
+    /// </summary>
+    public static void OnDeckViewScreenClosed()
+    {
+        _deckOpen = false;
+        Log.Debug("[UiScale] Deck view screen closed → restoring vanilla scaling.");
+
+        if (_inCombat) return;
+        if (_mapOpen) return;
+        if (_smithingOpen) return;
+
+        if (_lastAppliedScaleSize == Vector2I.Zero) return;
+
+        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
+        if (window == null || _baseContentScaleSize == Vector2I.Zero) return;
+
+        _applying = true;
+        try
+        {
+            window.ContentScaleSize = _baseContentScaleSize;
+            _lastAppliedScaleSize = Vector2I.Zero;
+            Log.Debug($"[UiScale] Restored base after deck view close: {_baseContentScaleSize}");
+        }
+        finally
+        {
+            _applying = false;
+        }
+    }
+
+    /// <summary>
     /// Called when the smithing (deck upgrade select) screen enters the scene tree.
     /// Decompiled reference: NDeckUpgradeSelectScreen.ShowScreen → NOverlayStack.Instance.Push
     /// → _EnterTree fires before _Ready. Applies ContentScaleSize for the smithing screen.
@@ -188,8 +242,8 @@ internal static class UiScaleService
 
         // If in combat, combat owns ContentScaleSize — don't touch it.
         if (_inCombat) return;
-        // If map is still open, map owns ContentScaleSize — don't touch it.
         if (_mapOpen) return;
+        if (_deckOpen) return;
 
         if (_lastAppliedScaleSize == Vector2I.Zero) return;
 
@@ -307,7 +361,7 @@ internal static class UiScaleService
     {
         if (_baseContentScaleSize == Vector2I.Zero) return;
         if (_mainMenuActive) return;
-        if (!_inCombat && !_mapOpen && !_smithingOpen) return;
+        if (!_inCombat && !_mapOpen && !_smithingOpen && !_deckOpen) return;
 
         if (!TapTheSpireConfig.Current.EnableUiScaling)
         {
