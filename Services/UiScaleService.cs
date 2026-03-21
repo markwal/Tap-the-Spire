@@ -57,6 +57,11 @@ internal static class UiScaleService
     // map is open so the UI scales correctly during map navigation.
     private static bool _mapOpen;
 
+    // Whether the smithing (deck upgrade) screen is currently open.
+    // ContentScaleSize is applied while the screen is active.
+    // Decompiled ref: NDeckUpgradeSelectScreen.ShowScreen → NOverlayStack.Instance.Push.
+    private static bool _smithingOpen;
+
     // Counter-scale tracking for CardHolderContainer (player hand).
     // Keyed by Godot InstanceId → original Scale value.
     private static readonly Dictionary<ulong, Vector2> _handCounterScaleOriginals = new();
@@ -119,6 +124,7 @@ internal static class UiScaleService
         _mainMenuActive = true;
         _inCombat = false;
         _mapOpen = false;
+        _smithingOpen = false;
         Log.Debug("[UiScale] Main menu entered → suspending content scaling.");
 
         // Remove hand counter-scale (combat nodes are about to be freed).
@@ -152,6 +158,55 @@ internal static class UiScaleService
     {
         _mainMenuActive = false;
         Log.Debug("[UiScale] Main menu exited → scaling will activate on combat entry.");
+    }
+
+    /// <summary>
+    /// Called when the smithing (deck upgrade select) screen enters the scene tree.
+    /// Decompiled reference: NDeckUpgradeSelectScreen.ShowScreen → NOverlayStack.Instance.Push
+    /// → _EnterTree fires before _Ready. Applies ContentScaleSize for the smithing screen.
+    /// </summary>
+    public static void OnSmithingScreenOpened()
+    {
+        _smithingOpen = true;
+        Log.Debug("[UiScale] Smithing screen opened → applying content scaling.");
+
+        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
+        if (window == null) return;
+
+        ApplyContentScale(window);
+    }
+
+    /// <summary>
+    /// Called when the smithing screen exits the scene tree.
+    /// Restores vanilla ContentScaleSize unless currently in combat.
+    /// Decompiled reference: NDeckUpgradeSelectScreen exits tree when popped from NOverlayStack.
+    /// </summary>
+    public static void OnSmithingScreenClosed()
+    {
+        _smithingOpen = false;
+        Log.Debug("[UiScale] Smithing screen closed → restoring vanilla scaling.");
+
+        // If in combat, combat owns ContentScaleSize — don't touch it.
+        if (_inCombat) return;
+        // If map is still open, map owns ContentScaleSize — don't touch it.
+        if (_mapOpen) return;
+
+        if (_lastAppliedScaleSize == Vector2I.Zero) return;
+
+        var window = (Engine.GetMainLoop() as SceneTree)?.Root;
+        if (window == null || _baseContentScaleSize == Vector2I.Zero) return;
+
+        _applying = true;
+        try
+        {
+            window.ContentScaleSize = _baseContentScaleSize;
+            _lastAppliedScaleSize = Vector2I.Zero;
+            Log.Debug($"[UiScale] Restored base after smithing close: {_baseContentScaleSize}");
+        }
+        finally
+        {
+            _applying = false;
+        }
     }
 
     /// <summary>
@@ -252,7 +307,7 @@ internal static class UiScaleService
     {
         if (_baseContentScaleSize == Vector2I.Zero) return;
         if (_mainMenuActive) return;
-        if (!_inCombat && !_mapOpen) return;
+        if (!_inCombat && !_mapOpen && !_smithingOpen) return;
 
         if (!TapTheSpireConfig.Current.EnableUiScaling)
         {

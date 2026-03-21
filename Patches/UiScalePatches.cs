@@ -7,6 +7,7 @@ using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.InspectScreens;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
+using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using TapTheSpire.Services;
 
 namespace TapTheSpire.Patches;
@@ -286,5 +287,39 @@ internal static class MapScreenCloseScalePatch
     private static void Postfix()
     {
         UiScaleService.OnMapScreenClosed();
+    }
+}
+
+// ── Smithing (deck upgrade) screen: apply ContentScaleSize scaling while open ──
+// Decompiled: NDeckUpgradeSelectScreen.ShowScreen instantiates the screen and
+// calls NOverlayStack.Instance.Push — this fires _EnterTree then _Ready.
+//
+// CRITICAL TIMING: ContentScaleSize must change BEFORE the screen enters the tree,
+// so the initial layout (CardGrid, anchored elements) is computed at the reduced canvas.
+// Patching ShowScreen with a PREFIX changes ContentScaleSize first, then the screen
+// is instantiated and added — all layout runs against the already-reduced canvas.
+// This mirrors the combat _EnterTree approach: change scale before _Ready runs.
+//
+// NDeckUpgradeSelectScreen does NOT override _EnterTree or _ExitTree; those live
+// on the parent NCardGridSelectionScreen. Close uses a type-guarded _ExitTree patch.
+
+[HarmonyPatch(typeof(NDeckUpgradeSelectScreen), "ShowScreen")]
+internal static class SmithingScreenShowScalePatch
+{
+    [HarmonyPrefix]
+    private static void Prefix()
+    {
+        UiScaleService.OnSmithingScreenOpened();
+    }
+}
+
+[HarmonyPatch(typeof(NCardGridSelectionScreen), "_ExitTree")]
+internal static class CardGridExitTreeSmithingScalePatch
+{
+    [HarmonyPostfix]
+    private static void Postfix(NCardGridSelectionScreen __instance)
+    {
+        if (__instance is NDeckUpgradeSelectScreen)
+            UiScaleService.OnSmithingScreenClosed();
     }
 }
