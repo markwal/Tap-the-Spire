@@ -30,6 +30,9 @@ internal partial class CombatTapService : Node
         typeof(NPlayerHand),
         "StartCardPlay",
         new[] { typeof(NHandCardHolder), typeof(bool) });
+    private static readonly MethodInfo? CreatureOnUnfocusMethod = AccessTools.Method(
+        typeof(NCreature),
+        "OnUnfocus");
 
     private static CombatTapService? _instance;
     public static CombatTapService? Instance => _instance;
@@ -168,7 +171,7 @@ internal partial class CombatTapService : Node
                 if (_selectedTarget != null && !_selectedTarget.IsDead)
                 {
                     Log.Debug($"Playing on selected target: {cardModel.Title}");
-                    PlayCardDirectly(cardModel, _selectedTarget);
+                    PlayCardDirectly(cardModel, _selectedTarget, _selectedTargetNode);
                     DisarmCard();
                     return false;
                 }
@@ -177,9 +180,10 @@ internal partial class CombatTapService : Node
                 RefreshValidTargets();
                 if (_validTargetNodes.Count == 1)
                 {
+                    var autoTargetNode = _validTargetNodes[0];
                     var autoTarget = _validTargetNodes[0].Entity;
                     Log.Debug($"Auto-target play: {cardModel.Title}");
-                    PlayCardDirectly(cardModel, autoTarget);
+                    PlayCardDirectly(cardModel, autoTarget, autoTargetNode);
                     DisarmCard();
                     return false;
                 }
@@ -548,7 +552,7 @@ internal partial class CombatTapService : Node
         if (isSameTarget && isSameLastTap && isWithinWindow)
         {
             Log.Debug($"Creature double-tap → play {_armedCardModel!.Title}");
-            PlayCardDirectly(_armedCardModel!, _selectedTarget!);
+            PlayCardDirectly(_armedCardModel!, _selectedTarget!, tappedNode);
             DisarmCard();
             return;
         }
@@ -611,12 +615,49 @@ internal partial class CombatTapService : Node
     // Card play — direct via CardModel.TryManualPlay
     // ═══════════════════════════════════════════════════════════════
 
-    private static void PlayCardDirectly(CardModel card, Creature? target)
+    private static bool PlayCardDirectly(CardModel card, Creature? target, NCreature? targetNode = null)
     {
         Log.Info($"PlayCardDirectly: {card.Title} → target={target?.GetType().Name ?? "none"}");
         bool success = card.TryManualPlay(target);
         if (!success)
             Log.Debug("TryManualPlay returned false (not enough energy / unplayable).");
+
+        // Tap-combat direct targeted play bypasses vanilla NCardPlay/NTargetManager cleanup.
+        // Ensure target hover tips don't remain stuck as "focused".
+        if (success && target != null)
+            ClearCreatureHoverStateAfterTapPlay(targetNode);
+
+        return success;
+    }
+
+    // Decompiled reference:
+    // NCreature.OnUnfocus() clears hover tips, reticle, and combat-state hover subscriptions.
+    // Direct TryManualPlay(target) in tap-combat bypasses vanilla targeting flow, so we
+    // explicitly invoke this cleanup for the tapped target node after successful play.
+    private static void ClearCreatureHoverStateAfterTapPlay(NCreature? targetNode)
+    {
+        if (targetNode == null || !IsInstanceValid(targetNode))
+            return;
+
+        try
+        {
+            if (targetNode.IsFocused && CreatureOnUnfocusMethod != null)
+            {
+                CreatureOnUnfocusMethod.Invoke(targetNode, Array.Empty<object>());
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"[CombatTap] Hover cleanup via NCreature.OnUnfocus failed: {ex.GetType().Name}");
+        }
+
+        // Fallback if private OnUnfocus wasn't invokable.
+        targetNode.HideHoverTips();
+        targetNode.HideSingleSelectReticle();
+        var hitbox = targetNode.Hitbox;
+        if (hitbox != null && IsInstanceValid(hitbox) && hitbox.HasFocus())
+            hitbox.ReleaseFocus();
     }
 
     // ═══════════════════════════════════════════════════════════════
