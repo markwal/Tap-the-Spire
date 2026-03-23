@@ -1,6 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Godot;
+using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Hooks;
@@ -18,10 +21,16 @@ namespace TapTheSpire.Services;
 /// - Second tap on same card: play it (non-targeted) or auto-play (single target).
 /// - Tap creature while targeted card armed: set preview target. Double-tap creature: play.
 /// - Tap away: deselect.
-/// Uses CardModel.TryManualPlay() directly — no drag/NMouseCardPlay flow.
+/// Optional swipe-up targeting hand-off starts vanilla flow via:
+/// NPlayerHand.StartCardPlay(...) -> NMouseCardPlay.TargetSelection(...).
 /// </summary>
 internal partial class CombatTapService : Node
 {
+    private static readonly MethodInfo? StartCardPlayMethod = AccessTools.Method(
+        typeof(NPlayerHand),
+        "StartCardPlay",
+        new[] { typeof(NHandCardHolder), typeof(bool) });
+
     private static CombatTapService? _instance;
     public static CombatTapService? Instance => _instance;
 
@@ -53,8 +62,22 @@ internal partial class CombatTapService : Node
     private bool _pressBecameDrag;
     private Vector2 _pressStartPosition;
     private ulong _pressStartTimeMs;
+    private NHandCardHolder? _swipeGestureHoverHolder;
+    private bool _swipeGestureStartedCardPlay;
+    private Vector2 _swipeGestureAnchorPosition;
+    private bool _swipeGestureAnchorSet;
+    private bool _swipeTargetCardPlayActive;
+    private Vector2 _swipeTargetCardPlayStartPosition;
     private const float TapMaxDistance = 72f;
     private const ulong TapMaxDurationMs = 550;
+    private const float SwipeUpTriggerDistance = 90f;
+    private const float SwipeUpHorizontalAllowance = 120f;
+    private const float SwipeDownCancelDistance = 48f;
+
+    // ── Swipe-targeting bridge state (vanilla CenterCard suppression) ──
+    private CardModel? _suppressVanillaCenterForCard;
+    private ulong _suppressVanillaCenterUntilMs;
+    private const ulong SuppressVanillaCenterDurationMs = 2000;
 
     // ── Tap-away cooldown ──
     private ModelId? _tapAwayCooldownCardId;
@@ -103,6 +126,14 @@ internal partial class CombatTapService : Node
         var cardModel = holder.CardModel;
         if (cardModel == null)
             return true;
+
+        // Swipe mode overrides tap-combat arm/play behavior completely.
+        if (TapTheSpireConfig.Current.EnableTapCombatSwipeTargeting)
+        {
+            if (_armedCardModel != null)
+                DisarmCard();
+            return false;
+        }
 
         // Tap-away cooldown: don't re-arm the same card type immediately after deselect
         if (_tapAwayCooldownCardId != null &&
@@ -177,17 +208,73 @@ internal partial class CombatTapService : Node
 
     public void HandleInputEvent(InputEvent inputEvent)
     {
+        bool swipeModeEnabled = TapTheSpireConfig.Current.EnableTapCombatSwipeTargeting;
+        if (swipeModeEnabled && _armedCardModel != null)
+            DisarmCard();
+
+        if (swipeModeEnabled)
+        {
+            ForwardTouchToMouseForVanillaCardPlay(inputEvent);
+            var hand = NPlayerHand.Instance;
+            if (_swipeTargetCardPlayActive && (hand == null || !hand.InCardPlay))
+                _swipeTargetCardPlayActive = false;
+
+            if (!_pressActive && inputEvent is InputEventScreenDrag dragStart)
+            {
+                // Fallback: in some touch paths we may only see drag events.
+                _pressActive = true;
+                _pressBecameDrag = false;
+                _pressStartPosition = dragStart.Position;
+                _pressStartTimeMs = Time.GetTicksMsec();
+                _swipeGestureHoverHolder = null;
+                _swipeGestureStartedCardPlay = false;
+                _swipeGestureAnchorSet = false;
+                UpdateSwipeHoverAnchor(dragStart.Position);
+            }
+        }
+
         if (TryGetPointerPress(inputEvent, out var pressPos))
         {
             _pressActive = true;
             _pressBecameDrag = false;
             _pressStartPosition = pressPos;
             _pressStartTimeMs = Time.GetTicksMsec();
+            if (swipeModeEnabled)
+            {
+                _swipeGestureHoverHolder = null;
+                _swipeGestureStartedCardPlay = false;
+                _swipeGestureAnchorSet = false;
+                UpdateSwipeHoverAnchor(pressPos);
+            }
             return;
         }
 
         if (TryGetPointerMotion(inputEvent, out var motionPos) && _pressActive)
         {
+            if (swipeModeEnabled)
+            {
+                TryCancelSwipeTargetCardPlayOnDownSwipe(motionPos);
+                TryRearmSwipeGestureAfterCardPlay(motionPos);
+                UpdateSwipeHoverAnchor(motionPos);
+
+                if (!_swipeGestureStartedCardPlay &&
+                    _swipeGestureAnchorSet &&
+                    IsSwipeUpGesture(motionPos, _swipeGestureAnchorPosition))
+                {
+                    var holderForSwipe = _swipeGestureHoverHolder;
+                    if (holderForSwipe != null && CanStartSwipeUpTargeting(holderForSwipe))
+                    {
+                        _pressBecameDrag = true;
+                        _swipeGestureStartedCardPlay = TryExecuteSwipeAction(holderForSwipe, motionPos);
+
+                        // If swipe started vanilla card play in this same drag event,
+                        // forward immediately so targeting state sees current touch position.
+                        if (_swipeGestureStartedCardPlay && NPlayerHand.Instance?.InCardPlay == true)
+                            ForwardTouchToMouseForVanillaCardPlay(inputEvent);
+                    }
+                }
+            }
+
             if (motionPos.DistanceTo(_pressStartPosition) > TapMaxDistance)
                 _pressBecameDrag = true;
             return;
@@ -201,10 +288,217 @@ internal partial class CombatTapService : Node
 
             _pressActive = false;
             _pressBecameDrag = false;
+            _swipeGestureHoverHolder = null;
+            _swipeGestureStartedCardPlay = false;
+            _swipeGestureAnchorSet = false;
+            _swipeTargetCardPlayActive = false;
+
+            if (swipeModeEnabled)
+                return;
 
             if (wasTap)
                 HandleTapRelease(releasePos);
         }
+    }
+
+    // Uses vanilla flow from NPlayerHand.StartCardPlay(...) into NMouseCardPlay.
+    private static bool CanStartSwipeUpTargeting(NHandCardHolder holder)
+    {
+        if (!IsInstanceValid(holder))
+            return false;
+        if (holder.CardModel == null)
+            return false;
+
+        var hand = NPlayerHand.Instance;
+        if (hand == null || !IsInstanceValid(hand))
+            return false;
+        if (hand.CurrentMode != NPlayerHand.Mode.Play || hand.InCardPlay)
+            return false;
+
+        return ReferenceEquals(holder.GetParent(), hand.CardHolderContainer);
+    }
+
+    private void UpdateSwipeHoverAnchor(Vector2 pointerPosition)
+    {
+        var hoveredHolder = FindHandHolderAtPosition(pointerPosition);
+        if (hoveredHolder == null)
+            return;
+
+        if (!ReferenceEquals(_swipeGestureHoverHolder, hoveredHolder))
+        {
+            _swipeGestureHoverHolder = hoveredHolder;
+            _swipeGestureAnchorPosition = pointerPosition;
+            _swipeGestureAnchorSet = true;
+            return;
+        }
+
+        if (!_swipeGestureAnchorSet)
+        {
+            _swipeGestureAnchorPosition = pointerPosition;
+            _swipeGestureAnchorSet = true;
+        }
+    }
+
+    private static bool IsSwipeUpGesture(Vector2 currentPosition, Vector2 anchorPosition)
+    {
+        float upwardDistance = anchorPosition.Y - currentPosition.Y;
+        if (upwardDistance < SwipeUpTriggerDistance)
+            return false;
+
+        float horizontalDistance = Mathf.Abs(currentPosition.X - anchorPosition.X);
+        return horizontalDistance <= SwipeUpHorizontalAllowance || upwardDistance > horizontalDistance;
+    }
+
+    private void TryCancelSwipeTargetCardPlayOnDownSwipe(Vector2 pointerPosition)
+    {
+        if (!_swipeTargetCardPlayActive)
+            return;
+
+        var hand = NPlayerHand.Instance;
+        if (hand == null || !hand.InCardPlay)
+        {
+            _swipeTargetCardPlayActive = false;
+            return;
+        }
+
+        float downwardDistance = pointerPosition.Y - _swipeTargetCardPlayStartPosition.Y;
+        if (downwardDistance < SwipeDownCancelDistance)
+            return;
+
+        if (FindHandHolderAtPosition(pointerPosition) == null)
+            return;
+
+        Log.Debug("[CombatTap] Swipe-down on hand detected: canceling active swipe target play.");
+        hand.CancelAllCardPlay();
+        _swipeTargetCardPlayActive = false;
+        _swipeGestureStartedCardPlay = false;
+        _swipeGestureAnchorSet = false;
+        UpdateSwipeHoverAnchor(pointerPosition);
+    }
+
+    private void TryRearmSwipeGestureAfterCardPlay(Vector2 pointerPosition)
+    {
+        if (!_swipeGestureStartedCardPlay || _swipeTargetCardPlayActive)
+            return;
+
+        if (FindHandHolderAtPosition(pointerPosition) == null)
+            return;
+
+        _swipeGestureStartedCardPlay = false;
+        _swipeGestureAnchorSet = false;
+        _swipeGestureHoverHolder = null;
+    }
+
+    private bool TryExecuteSwipeAction(NHandCardHolder holder, Vector2 pointerPosition)
+    {
+        var card = holder.CardModel;
+        if (card == null)
+            return false;
+
+        if (RequiresCreatureTarget(card))
+            return TryStartVanillaSwipeTargeting(holder, startedViaShortcut: true, pointerPosition);
+
+        Log.Debug($"[CombatTap] Swipe-up direct play (non-target): {card.Title}");
+        PlayCardDirectly(card, null);
+        return true;
+    }
+
+    private bool TryStartVanillaSwipeTargeting(NHandCardHolder holder, bool startedViaShortcut, Vector2 pointerPosition)
+    {
+        if (StartCardPlayMethod == null)
+        {
+            Log.Warn("[CombatTap] Swipe-up targeting unavailable: NPlayerHand.StartCardPlay method not found.");
+            return false;
+        }
+
+        var hand = NPlayerHand.Instance;
+        var card = holder.CardModel;
+        if (hand == null || card == null)
+            return false;
+        if (!IsInstanceValid(holder))
+            return false;
+        if (hand.CurrentMode != NPlayerHand.Mode.Play || hand.InCardPlay)
+            return false;
+
+        // Swipe mode should not keep tap-selection state alive.
+        if (_armedCardModel != null)
+            DisarmCard();
+
+        Vector2 preSwipeGlobalPosition = holder.GlobalPosition;
+        Vector2 preSwipeGlobalScale = GetGlobalCanvasScale(holder);
+
+        MarkVanillaCenterSuppression(card);
+
+        try
+        {
+            StartCardPlayMethod.Invoke(hand, new object[] { holder, startedViaShortcut });
+            RestoreSwipeHolderTransform(holder, preSwipeGlobalPosition, preSwipeGlobalScale);
+            _swipeTargetCardPlayActive = true;
+            _swipeTargetCardPlayStartPosition = pointerPosition;
+
+            Log.Info($"[CombatTap] Swipe-up targeting started for '{card.Title}' via NPlayerHand.StartCardPlay.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ClearVanillaCenterSuppression();
+            _swipeTargetCardPlayActive = false;
+            Log.Error($"[CombatTap] Failed to start swipe-up targeting: {ex}");
+            return false;
+        }
+    }
+
+    private static Vector2 GetGlobalCanvasScale(Control control)
+    {
+        var gt = control.GetGlobalTransform();
+        return new Vector2(gt.X.Length(), gt.Y.Length());
+    }
+
+    private static void RestoreSwipeHolderTransform(NHandCardHolder holder, Vector2 globalPosition, Vector2 globalScale)
+    {
+        if (!IsInstanceValid(holder))
+            return;
+
+        if (holder.GetParent() is not Control parent || !IsInstanceValid(parent))
+            return;
+
+        Vector2 parentGlobalScale = GetGlobalCanvasScale(parent);
+        float localX = parentGlobalScale.X > 0.001f ? globalScale.X / parentGlobalScale.X : holder.Scale.X;
+        float localY = parentGlobalScale.Y > 0.001f ? globalScale.Y / parentGlobalScale.Y : holder.Scale.Y;
+
+        holder.SetScaleInstantly(new Vector2(localX, localY));
+        holder.GlobalPosition = globalPosition;
+        holder.SetTargetPosition(holder.Position);
+    }
+
+    private void MarkVanillaCenterSuppression(CardModel card)
+    {
+        _suppressVanillaCenterForCard = card;
+        _suppressVanillaCenterUntilMs = Time.GetTicksMsec() + SuppressVanillaCenterDurationMs;
+    }
+
+    private void ClearVanillaCenterSuppression()
+    {
+        _suppressVanillaCenterForCard = null;
+        _suppressVanillaCenterUntilMs = 0;
+    }
+
+    public bool ConsumeVanillaCenterSuppression(CardModel? card)
+    {
+        if (_suppressVanillaCenterForCard == null)
+            return false;
+
+        if (Time.GetTicksMsec() > _suppressVanillaCenterUntilMs)
+        {
+            ClearVanillaCenterSuppression();
+            return false;
+        }
+
+        if (card == null || !ReferenceEquals(card, _suppressVanillaCenterForCard))
+            return false;
+
+        ClearVanillaCenterSuppression();
+        return true;
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -423,7 +717,14 @@ internal partial class CombatTapService : Node
     {
         DisarmCard();
         _pressActive = false;
+        _pressBecameDrag = false;
+        _swipeGestureHoverHolder = null;
+        _swipeGestureStartedCardPlay = false;
+        _swipeGestureAnchorSet = false;
+        _swipeTargetCardPlayActive = false;
+        _swipeTargetCardPlayStartPosition = Vector2.Zero;
         _tapAwayCooldownCardId = null;
+        ClearVanillaCenterSuppression();
         Log.Debug("CombatTapService reset.");
     }
 
@@ -532,9 +833,18 @@ internal partial class CombatTapService : Node
 
     private static bool IsTapOnAnyHandCard(Vector2 position)
     {
+        return FindHandHolderAtPosition(position) != null;
+    }
+
+    private static NHandCardHolder? FindHandHolderAtPosition(Vector2 position)
+    {
         var hand = NPlayerHand.Instance;
         if (hand == null)
-            return false;
+            return null;
+
+        NHandCardHolder? best = null;
+        int bestZ = int.MinValue;
+        int bestChildIndex = int.MinValue;
 
         foreach (var holder in hand.ActiveHolders)
         {
@@ -546,10 +856,20 @@ internal partial class CombatTapService : Node
             var rect = hitbox.GetGlobalRect();
             if (rect.Size.X <= 0 || rect.Size.Y <= 0)
                 continue;
-            if (rect.HasPoint(position))
-                return true;
+            if (!rect.HasPoint(position))
+                continue;
+
+            int z = holder.ZIndex;
+            int childIndex = holder.GetIndex();
+            if (best == null || z > bestZ || (z == bestZ && childIndex > bestChildIndex))
+            {
+                best = holder;
+                bestZ = z;
+                bestChildIndex = childIndex;
+            }
         }
-        return false;
+
+        return best;
     }
 
     private static NCreature? FindCreatureNodeAtPosition(Vector2 position)
@@ -574,6 +894,45 @@ internal partial class CombatTapService : Node
                 return creature;
         }
         return null;
+    }
+
+    private static void ForwardTouchToMouseForVanillaCardPlay(InputEvent inputEvent)
+    {
+        var hand = NPlayerHand.Instance;
+        if (hand == null || !hand.InCardPlay)
+            return;
+
+        switch (inputEvent)
+        {
+            case InputEventScreenTouch touch:
+                WarpMouseToViewportPosition(touch.Position, hand);
+                Input.ParseInputEvent(new InputEventMouseButton
+                {
+                    ButtonIndex = MouseButton.Left,
+                    Pressed = touch.Pressed,
+                    Position = touch.Position,
+                    GlobalPosition = touch.Position
+                });
+                break;
+            case InputEventScreenDrag drag:
+                // Keep pointer aligned to touch. Do not inject extra MouseMotion events:
+                // NTargetingArrow reads viewport mouse position each frame and duplicate
+                // synthetic motion can introduce visible jitter.
+                WarpMouseToViewportPosition(drag.Position, hand);
+                break;
+        }
+    }
+
+    private static void WarpMouseToViewportPosition(Vector2 position, NPlayerHand hand)
+    {
+        var viewport = hand.GetViewport();
+        if (viewport != null && IsInstanceValid(viewport))
+        {
+            viewport.WarpMouse(position);
+            return;
+        }
+
+        Input.WarpMouse(position);
     }
 
     // ═══════════════════════════════════════════════════════════════

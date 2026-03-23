@@ -13,7 +13,7 @@ namespace TapTheSpire.Patches;
 // ── Intercept card press: two-tap instead of drag ──
 
 [HarmonyPatch(typeof(NPlayerHand), "OnHolderPressed")]
-internal static class OnHolderPressedPatch
+internal static class CombatTapPlayerHandOnHolderPressedPatch
 {
     [HarmonyPrefix]
     private static bool Prefix(NPlayerHand __instance, NCardHolder holder)
@@ -44,7 +44,7 @@ internal static class OnHolderPressedPatch
 // ── Combat lifecycle: reset tap state ──
 
 [HarmonyPatch]
-internal static class CombatLifecycleResetPatches
+internal static class CombatTapCombatManagerLifecycleResetPatches
 {
     private static IEnumerable<MethodBase> TargetMethods()
     {
@@ -68,7 +68,7 @@ internal static class CombatLifecycleResetPatches
 // ── Global input: tap-away deselect ──
 
 [HarmonyPatch(typeof(NCombatUi), "_Input")]
-internal static class CombatUiInputPatch
+internal static class CombatTapCombatUiInputPatch
 {
     [HarmonyPostfix]
     private static void Postfix(InputEvent inputEvent)
@@ -80,10 +80,33 @@ internal static class CombatUiInputPatch
     }
 }
 
+// ── Swipe-targeted card play: skip vanilla center snap before selector ──
+
+[HarmonyPatch(typeof(NCardPlay), "CenterCard")]
+internal static class CombatTapCardPlayCenterCardPatch
+{
+    [HarmonyPrefix]
+    private static bool Prefix(NCardPlay __instance)
+    {
+        if (!TapTheSpireConfig.Current.EnableTapCombat || !TapTheSpireConfig.Current.EnableTapCombatSwipeTargeting)
+            return true;
+
+        var service = CombatTapService.Instance;
+        if (service == null)
+            return true;
+
+        if (!service.ConsumeVanillaCenterSuppression(__instance.Holder?.CardModel))
+            return true;
+
+        Log.Debug("[CombatTap] Suppressed vanilla CenterCard during swipe-target targeting.");
+        return false;
+    }
+}
+
 // ── Combat UI deactivate: reset state ──
 
 [HarmonyPatch(typeof(NCombatUi), "Deactivate")]
-internal static class CombatUiDeactivatePatch
+internal static class CombatTapCombatUiDeactivatePatch
 {
     [HarmonyPostfix]
     private static void Postfix()

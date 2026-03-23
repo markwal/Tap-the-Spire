@@ -91,6 +91,11 @@ internal static class ModConfigBridge
                     TapTheSpireConfig.Current.EnableTapCombat,
                     value => TapTheSpireConfig.Current.EnableTapCombat = value),
                 MakeToggle(
+                    "enable_tap_combat_swipe_targeting",
+                    "Swipe Up Targeting Arrow",
+                    TapTheSpireConfig.Current.EnableTapCombatSwipeTargeting,
+                    value => TapTheSpireConfig.Current.EnableTapCombatSwipeTargeting = value),
+                MakeToggle(
                     "enable_flat_hand_layout",
                     "Flat Hand Layout",
                     TapTheSpireConfig.Current.EnableFlatHandLayout,
@@ -178,6 +183,8 @@ internal static class ModConfigBridge
     {
         Apply("enable_tap_combat", TapTheSpireConfig.Current.EnableTapCombat,
             v => TapTheSpireConfig.Current.EnableTapCombat = v);
+        Apply("enable_tap_combat_swipe_targeting", TapTheSpireConfig.Current.EnableTapCombatSwipeTargeting,
+            v => TapTheSpireConfig.Current.EnableTapCombatSwipeTargeting = v);
         Apply("enable_flat_hand_layout", TapTheSpireConfig.Current.EnableFlatHandLayout,
             v => TapTheSpireConfig.Current.EnableFlatHandLayout = v);
         Apply("enable_hand_bottom_align", TapTheSpireConfig.Current.EnableHandBottomAlign,

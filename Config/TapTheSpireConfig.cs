@@ -11,6 +11,7 @@ internal sealed class TapTheSpireConfig
 
     // --- Feature toggles ---
     public bool EnableTapCombat { get; set; } = true;
+    public bool EnableTapCombatSwipeTargeting { get; set; } = false;
     public bool EnableDoubleTapConfirm { get; set; } = true;
     public bool EnableFlatHandLayout { get; set; } = true;
     public bool EnableArmedCardTint { get; set; } = false;
