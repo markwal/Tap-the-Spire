@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Godot;
+using HarmonyLib;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
@@ -22,6 +23,11 @@ internal static class FlatHandLayoutService
     /// </summary>
     private const float FlatYFallback = -50f;
     private static bool _loggedActivation;
+    private static NPlayerHand? _lastLayoutHand;
+    private static NHandCardHolder? _lastLayoutFocusedHolder;
+    private static int _lastLayoutCount = -1;
+    private static readonly AccessTools.FieldRef<NHandCardHolder, Vector2>? TargetScaleRef =
+        AccessTools.FieldRefAccess<NHandCardHolder, Vector2>("_targetScale");
 
     /// <summary>
     /// Trigger a full hand re-layout (calls vanilla RefreshLayout which fires our postfix).
@@ -54,29 +60,25 @@ internal static class FlatHandLayoutService
     {
         IReadOnlyList<NHandCardHolder> holders = hand.ActiveHolders;
         int count = holders.Count;
-        if (count <= 0) return;
+        if (count <= 0)
+        {
+            RememberLayoutState(hand, count);
+            return;
+        }
 
         var cfg = TapTheSpireConfig.Current;
         bool flatLayout = cfg.EnableFlatHandLayout;
         float cardScale = cfg.CombatCardScale;
         float activeScale = cfg.CombatCardScaleActive;
         bool hasScaleOverride = cardScale != 1.0f || activeScale != 1.0f;
+        bool enforceScaleTargets = flatLayout || hasScaleOverride;
+        bool hoverFocusTransition = flatLayout && IsHoverFocusTransition(hand, count);
 
         // Determine which card should be visually "raised"
-        // Priority: Godot-focused > armed (tap-combat)
+        // In tap-combat, armed card must stay pinned while moving over other cards.
         int raisedIndex = -1;
-        if (hand.FocusedHolder != null)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                if (ReferenceEquals(holders[i], hand.FocusedHolder))
-                { raisedIndex = i; break; }
-            }
-        }
-
-        // If no Godot-focused card, check armed card from tap service
         NHandCardHolder? armedHolder = null;
-        if (raisedIndex < 0 && cfg.EnableTapCombat)
+        if (cfg.EnableTapCombat && !cfg.EnableTapCombatSwipeTargeting)
         {
             armedHolder = CombatTapService.Instance?.ArmedHolder;
             if (armedHolder != null && GodotObject.IsInstanceValid(armedHolder))
@@ -89,8 +91,22 @@ internal static class FlatHandLayoutService
             }
         }
 
+        // Fallback to Godot-focused holder when no armed card is active.
+        if (raisedIndex < 0 && hand.FocusedHolder != null)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (ReferenceEquals(holders[i], hand.FocusedHolder))
+                { raisedIndex = i; break; }
+            }
+        }
+
         bool needsWork = flatLayout || hasScaleOverride || raisedIndex >= 0;
-        if (!needsWork) return;
+        if (!needsWork)
+        {
+            RememberLayoutState(hand, count);
+            return;
+        }
 
         if (flatLayout && !_loggedActivation)
         {
@@ -99,6 +115,9 @@ internal static class FlatHandLayoutService
         }
 
         Vector2 baseScale = HandPosHelper.GetScale(count);
+        Vector2 effectiveNormalScaleBase = baseScale * cardScale;
+        Vector2 effectiveRaisedScaleBase = baseScale * activeScale;
+        bool hasArmedLock = flatLayout && raisedIndex >= 0 && armedHolder != null && GodotObject.IsInstanceValid(armedHolder);
 
         // ── Compute dynamic card Y (bottom-align mode) ──
         // When EnableHandBottomAlign is true, the card CENTER is placed so that
@@ -137,19 +156,23 @@ internal static class FlatHandLayoutService
         // Divided by 2 → distance from card center to card edge in local units.
         float normalHalfH;
         {
-            Vector2 effectiveScaleTemp = hasScaleOverride ? baseScale * cardScale : baseScale;
+            Vector2 effectiveScaleTemp = flatLayout ? effectiveNormalScaleBase : (hasScaleOverride ? effectiveNormalScaleBase : baseScale);
             normalHalfH = NCard.defaultSize.Y * effectiveScaleTemp.Y / 2f;
         }
         if (bottomAlignEnabled)
             flatY = screenBottomLocal - normalHalfH; // card bottom exactly at screen edge
 
         // ── Apply raised card visual state ──
+        float raisedCardY = flatY;
         if (raisedIndex >= 0)
         {
             NHandCardHolder raised = holders[raisedIndex];
-            float raisedScale = hasScaleOverride ? activeScale : 1.0f;
-            raised.SetAngleInstantly(0f);
-            raised.SetScaleInstantly(Vector2.One * raisedScale);
+            float raisedScale = (flatLayout || hasScaleOverride) ? activeScale : 1.0f;
+            Vector2 raisedEffectiveScale = (flatLayout || hasScaleOverride) ? effectiveRaisedScaleBase : Vector2.One;
+            SetAngleInstantlyIfChanged(raised, 0f);
+            SetScaleInstantlyIfChanged(raised, raisedEffectiveScale);
+            SetTargetAngleIfChanged(raised, 0f);
+            SetTargetScaleIfChanged(raised, raisedEffectiveScale);
             raised.ZIndex = 1;
 
             float hitboxH = raised.Hitbox.Size.Y;
@@ -158,25 +181,26 @@ internal static class FlatHandLayoutService
             {
                 // Raised card: bottom also touches screen edge; taller card sticks up more
                 // → visually distinct from normal cards without going below the screen.
-                raisedY = screenBottomLocal - hitboxH * raisedScale * 0.5f;
+                raisedY = screenBottomLocal - hitboxH * raisedEffectiveScale.Y * 0.5f;
             }
             else
             {
-                raisedY = -(hitboxH * raisedScale * 0.5f) + 2f;
+                raisedY = -(hitboxH * raisedEffectiveScale.Y * 0.5f) + 2f;
             }
-            raised.Position = new Vector2(raised.Position.X, raisedY);
-            raised.SetTargetPosition(new Vector2(raised.TargetPosition.X, raisedY));
+            SetPositionInstantlyIfChanged(raised, new Vector2(raised.Position.X, raisedY));
+            SetTargetPositionIfChanged(raised, new Vector2(raised.TargetPosition.X, raisedY));
+            raisedCardY = raisedY;
 
             Log.Debug($"PostLayout: raised card [{raisedIndex}] scale={raisedScale:F2} Y={raisedY:F0} bottomAlign={bottomAlignEnabled}");
         }
 
         // ── Scale overrides for non-raised cards ──
-        if (hasScaleOverride)
+        if (enforceScaleTargets)
         {
             for (int i = 0; i < count; i++)
             {
                 if (i == raisedIndex) continue;
-                holders[i].SetTargetScale(baseScale * cardScale);
+                SetTargetScaleIfChanged(holders[i], effectiveNormalScaleBase);
             }
         }
 
@@ -188,19 +212,21 @@ internal static class FlatHandLayoutService
         }
 
         if (!flatLayout)
+        {
+            RememberLayoutState(hand, count);
             return;
+        }
 
         // ── Flat layout: evenly-spaced row, zero angle ──
         float cardVisualWidth = NCard.defaultSize.X;
-        Vector2 effectiveNormalScale = hasScaleOverride ? baseScale * cardScale : baseScale;
+        Vector2 effectiveNormalScale = effectiveNormalScaleBase;
         float normalWidth = cardVisualWidth * effectiveNormalScale.X;
-        float raisedWidth = (raisedIndex >= 0)
-            ? cardVisualWidth * (hasScaleOverride ? activeScale : 1.0f)
-            : normalWidth;
 
-        float totalWidth = 0f;
-        for (int i = 0; i < count; i++)
-            totalWidth += (i == raisedIndex) ? raisedWidth : normalWidth;
+        // Keep horizontal slots stable while hovering:
+        // slot width MUST stay at normal card width; otherwise hovering one card would
+        // create visible extra gaps between all cards.
+        float slotWidth = normalWidth;
+        float totalWidth = slotWidth * count;
 
         // ── Auto-shrink: cap total hand width so end-turn button and side UI stay visible ──
         // HandSideMargin is in virtual screen pixels (total reserved on both sides).
@@ -220,8 +246,7 @@ internal static class FlatHandLayoutService
                     if (totalWidth > maxLocal && maxLocal > 0f)
                     {
                         shrinkFactor = maxLocal / totalWidth;
-                        normalWidth *= shrinkFactor;
-                        raisedWidth *= shrinkFactor;
+                        slotWidth *= shrinkFactor;
                         totalWidth = maxLocal;
                         Log.Debug($"[FlatHand] Auto-shrink: shrink={shrinkFactor:F3} maxLocal={maxLocal:F0} viewportW={viewportW:F0} cscale={cscale:F3}");
                     }
@@ -233,20 +258,23 @@ internal static class FlatHandLayoutService
         for (int i = 0; i < count; i++)
         {
             NHandCardHolder holder = holders[i];
-            float w = (i == raisedIndex) ? raisedWidth : normalWidth;
-            float centerX = currentX + w / 2f;
+            float centerX = currentX + slotWidth / 2f;
+            float targetY;
 
             if (i == raisedIndex)
             {
-                holder.SetTargetPosition(new Vector2(centerX, holder.Position.Y));
+                targetY = raisedCardY;
+                SetTargetPositionIfChanged(holder, new Vector2(centerX, targetY));
+                SetTargetAngleIfChanged(holder, 0f);
             }
             else
             {
-                holder.SetTargetPosition(new Vector2(centerX, flatY));
-                holder.SetTargetAngle(0f);
+                targetY = flatY;
+                SetTargetPositionIfChanged(holder, new Vector2(centerX, targetY));
+                SetTargetAngleIfChanged(holder, 0f);
             }
 
-            currentX += w;
+            currentX += slotWidth;
         }
 
         // If auto-shrink was applied, update card scales and re-anchor Y positions.
@@ -263,25 +291,160 @@ internal static class FlatHandLayoutService
                 {
                     if (i == raisedIndex) continue;
                     var hp = holders[i].TargetPosition;
-                    holders[i].SetTargetPosition(new Vector2(hp.X, newFlatY));
+                    var newPos = new Vector2(hp.X, newFlatY);
+                    SetTargetPositionIfChanged(holders[i], newPos);
                 }
                 // Re-apply raised card Y (shrunken scale, same bottom-edge).
                 if (raisedIndex >= 0)
                 {
-                    float raisedScale2 = hasScaleOverride ? activeScale : 1.0f;
-                    float raisedHalfH2 = holders[raisedIndex].Hitbox.Size.Y * raisedScale2 * shrinkFactor / 2f;
+                    float raisedScaleY2 = effectiveRaisedScaleBase.Y * shrinkFactor;
+                    float raisedHalfH2 = holders[raisedIndex].Hitbox.Size.Y * raisedScaleY2 / 2f;
                     float raisedY2 = screenBottomLocal - raisedHalfH2;
-                    holders[raisedIndex].Position = new Vector2(holders[raisedIndex].Position.X, raisedY2);
-                    holders[raisedIndex].SetTargetPosition(new Vector2(holders[raisedIndex].TargetPosition.X, raisedY2));
+                    SetPositionInstantlyIfChanged(holders[raisedIndex], new Vector2(holders[raisedIndex].Position.X, raisedY2));
+                    SetTargetPositionIfChanged(holders[raisedIndex], new Vector2(holders[raisedIndex].TargetPosition.X, raisedY2));
+                    raisedCardY = raisedY2;
                 }
             }
             for (int i = 0; i < count; i++)
             {
                 if (i == raisedIndex)
-                    holders[i].SetScaleInstantly(Vector2.One * (hasScaleOverride ? activeScale : 1.0f) * shrinkFactor);
+                {
+                    var raisedScale3 = enforceScaleTargets
+                        ? effectiveRaisedScaleBase * shrinkFactor
+                        : Vector2.One * shrinkFactor;
+                    SetScaleInstantlyIfChanged(holders[i], raisedScale3);
+                    SetTargetScaleIfChanged(holders[i], raisedScale3);
+                    SetTargetAngleIfChanged(holders[i], 0f);
+                }
                 else
-                    holders[i].SetTargetScale(effectiveNormalScale * shrinkFactor);
+                    SetTargetScaleIfChanged(holders[i], effectiveNormalScale * shrinkFactor);
             }
         }
+
+        // While a card is armed in flat layout, keep the rest of the hand visually locked
+        // so vanilla focus-refresh cannot briefly reapply curved/rotated states.
+        if (hasArmedLock)
+        {
+            Vector2 lockedNormalScale = effectiveNormalScale * shrinkFactor;
+            for (int i = 0; i < count; i++)
+            {
+                if (i == raisedIndex)
+                    continue;
+
+                NHandCardHolder holder = holders[i];
+                SetPositionInstantlyIfChanged(holder, holder.TargetPosition);
+                SetScaleInstantlyIfChanged(holder, lockedNormalScale);
+                SetAngleInstantlyIfChanged(holder, 0f);
+            }
+        }
+
+        // Hover-only focus transitions can cause a tiny visible "twitch":
+        // vanilla RefreshLayout briefly starts curved/shifted animations before this postfix
+        // reapplies flat targets. During pure hover transitions we lock transforms once so the
+        // user sees a stable flat hand, while keeping draw/discard animations intact.
+        if (hoverFocusTransition && !hasArmedLock)
+        {
+            Vector2 lockedNormalScale = effectiveNormalScale * shrinkFactor;
+            Vector2 lockedRaisedScale = enforceScaleTargets
+                ? effectiveRaisedScaleBase * shrinkFactor
+                : Vector2.One * shrinkFactor;
+
+            for (int i = 0; i < count; i++)
+            {
+                NHandCardHolder holder = holders[i];
+                SetPositionInstantlyIfChanged(holder, holder.TargetPosition);
+                SetAngleInstantlyIfChanged(holder, 0f);
+                SetScaleInstantlyIfChanged(holder, i == raisedIndex ? lockedRaisedScale : lockedNormalScale);
+            }
+        }
+
+        RememberLayoutState(hand, count);
+    }
+
+    private static bool IsHoverFocusTransition(NPlayerHand hand, int count)
+    {
+        if (!ReferenceEquals(_lastLayoutHand, hand))
+            return false;
+
+        if (_lastLayoutCount != count)
+            return false;
+
+        return !ReferenceEquals(_lastLayoutFocusedHolder, hand.FocusedHolder);
+    }
+
+    private static void RememberLayoutState(NPlayerHand hand, int count)
+    {
+        _lastLayoutHand = hand;
+        _lastLayoutCount = count;
+        _lastLayoutFocusedHolder = hand.FocusedHolder;
+    }
+
+    private static void SetTargetPositionIfChanged(NHandCardHolder holder, Vector2 targetPosition)
+    {
+        if (!GodotObject.IsInstanceValid(holder))
+            return;
+
+        if (holder.TargetPosition.DistanceSquaredTo(targetPosition) < 0.0001f)
+            return;
+
+        holder.SetTargetPosition(targetPosition);
+    }
+
+    private static void SetTargetScaleIfChanged(NHandCardHolder holder, Vector2 targetScale)
+    {
+        if (!GodotObject.IsInstanceValid(holder))
+            return;
+        if (TargetScaleRef == null)
+        {
+            holder.SetTargetScale(targetScale);
+            return;
+        }
+
+        var currentTargetScale = TargetScaleRef(holder);
+        if (currentTargetScale.DistanceSquaredTo(targetScale) < 0.0001f)
+            return;
+
+        holder.SetTargetScale(targetScale);
+    }
+
+    private static void SetTargetAngleIfChanged(NHandCardHolder holder, float targetAngle)
+    {
+        if (!GodotObject.IsInstanceValid(holder))
+            return;
+
+        if (Mathf.Abs(holder.TargetAngle - targetAngle) < 0.001f)
+            return;
+
+        holder.SetTargetAngle(targetAngle);
+    }
+
+    private static void SetScaleInstantlyIfChanged(NHandCardHolder holder, Vector2 targetScale)
+    {
+        if (!GodotObject.IsInstanceValid(holder))
+            return;
+        if (holder.Scale.DistanceSquaredTo(targetScale) < 0.0001f)
+            return;
+
+        holder.SetScaleInstantly(targetScale);
+    }
+
+    private static void SetAngleInstantlyIfChanged(NHandCardHolder holder, float targetAngle)
+    {
+        if (!GodotObject.IsInstanceValid(holder))
+            return;
+        if (Mathf.Abs(holder.RotationDegrees - targetAngle) < 0.001f)
+            return;
+
+        holder.SetAngleInstantly(targetAngle);
+    }
+
+    private static void SetPositionInstantlyIfChanged(NHandCardHolder holder, Vector2 targetPosition)
+    {
+        if (!GodotObject.IsInstanceValid(holder))
+            return;
+        if (holder.Position.DistanceSquaredTo(targetPosition) < 0.0001f)
+            return;
+
+        holder.Position = targetPosition;
     }
 }
