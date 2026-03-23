@@ -694,9 +694,9 @@ internal partial class CombatTapService : Node
     }
 
     /// <summary>
-    /// Switch from one armed card to another without focus manipulation.
-    /// The new card already received Godot focus from the tap (before our prefix),
-    /// triggering RefreshLayout that repositioned the old card at rest.
+    /// Switch from one armed card to another and immediately refresh visuals.
+    /// We cannot rely on focus-only layout updates because flat-hand armed priority
+    /// may keep the previous card visually raised until the next refresh.
     /// </summary>
     private void SwitchArmedCard(NHandCardHolder newHolder)
     {
@@ -713,6 +713,11 @@ internal partial class CombatTapService : Node
         _armedPointerSerial = -1;
 
         ArmCard(newHolder);
+
+        // Important: refresh hand visuals immediately after switching armed holder.
+        // The pre-switch focus RefreshLayout may still have been computed with the old
+        // armed card state, which can leave the previous card visually raised.
+        FlatHandLayoutService.TriggerRefresh();
     }
 
     public void DisarmCard()
