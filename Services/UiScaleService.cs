@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
+using MegaCrit.Sts2.Core.Nodes.Screens;
 using TapTheSpire.Config;
 
 namespace TapTheSpire.Services;
@@ -89,6 +90,10 @@ internal static class UiScaleService
     // Keyed by Godot InstanceId → original Scale value.
     private static readonly Dictionary<ulong, (Control container, Vector2 originalScale)> _roomCounterScales = new();
 
+    // Ancient-event background compensation tracking (NAncientBgContainer).
+    // Keyed by Godot InstanceId → (node, vanilla Position from OnWindowChange).
+    private static readonly Dictionary<ulong, (Control container, Vector2 vanillaPosition)> _ancientBgVanillaPositions = new();
+
     /// <summary>
     /// Called from Harmony postfixes on NGame.ApplyDisplaySettings,
     /// NGlobalUi.OnWindowChange, and NMainMenu.OnWindowChange — right after
@@ -147,7 +152,8 @@ internal static class UiScaleService
         RestoreHandCounterScale();
         // Remove room counter-scales (room nodes are about to be freed).
         ClearRoomCounterScales();
-
+        // Remove ancient background compensation tracking (event nodes are about to be freed).
+        ClearAncientBackgroundCompensationTracking();
         if (_lastAppliedScaleSize == Vector2I.Zero) return;
 
         var window = (Engine.GetMainLoop() as SceneTree)?.Root;
@@ -238,7 +244,76 @@ internal static class UiScaleService
             roomRoot.Scale = new Vector2(inverse, inverse);
             Log.Debug($"[UiScale] Non-combat room root counter-scaled: {roomRoot.Name} " +
                       $"size={roomRoot.Size} pivot={roomRoot.PivotOffset} scale={inverse:F3}");
+
+            // Ancient-only fix:
+            // NAncientBgContainer computes vanilla Position in OnWindowChange.
+            // With center-pivot room counter-scale, it gets a constant down-right
+            // shift by (uiScale-1) * roomPivot in physical space.
+            // Compensate only NAncientBgContainer so normal event UI stays untouched.
+            if (roomRoot is NEventRoom)
+            {
+                ApplyAncientBackgroundCompensationForEventRoom(roomRoot);
+                Callable.From(() =>
+                {
+                    if (!GodotObject.IsInstanceValid(roomRoot)) return;
+                    ApplyAncientBackgroundCompensationForEventRoom(roomRoot);
+                }).CallDeferred();
+            }
         }).CallDeferred();
+    }
+
+    public static void ApplyAncientBackgroundPositionCompensation(Control ancientBgContainer, bool captureVanilla = false)
+    {
+        if (!GodotObject.IsInstanceValid(ancientBgContainer)) return;
+
+        var id = ancientBgContainer.GetInstanceId();
+        if (captureVanilla || !_ancientBgVanillaPositions.ContainsKey(id))
+            _ancientBgVanillaPositions[id] = (ancientBgContainer, ancientBgContainer.Position);
+
+        if (!_ancientBgVanillaPositions.TryGetValue(id, out var data)) return;
+        var (container, vanillaPosition) = data;
+        if (container == null || !GodotObject.IsInstanceValid(container))
+        {
+            _ancientBgVanillaPositions.Remove(id);
+            return;
+        }
+
+        if (!TapTheSpireConfig.Current.EnableUiScaling)
+        {
+            container.Position = vanillaPosition;
+            return;
+        }
+
+        var uiScale = Math.Clamp(TapTheSpireConfig.Current.UiScale, 0.5f, 1.5f);
+        if (Math.Abs(uiScale - 1.0f) < 0.01f)
+        {
+            container.Position = vanillaPosition;
+            return;
+        }
+
+        var eventRoom = FindEventRoomAncestor(container);
+        if (eventRoom == null || !GodotObject.IsInstanceValid(eventRoom))
+            return;
+
+        var roomScale = eventRoom.Scale;
+        if (Math.Abs(roomScale.X) < 0.001f || Math.Abs(roomScale.Y) < 0.001f)
+            return;
+        if (Math.Abs(roomScale.X - 1f) < 0.01f && Math.Abs(roomScale.Y - 1f) < 0.01f)
+        {
+            container.Position = vanillaPosition;
+            return;
+        }
+
+        var roomPivot = eventRoom.PivotOffset;
+        var inverseRoomScale = new Vector2(1f / roomScale.X, 1f / roomScale.Y);
+        var pivotShift = new Vector2(
+            (inverseRoomScale.X - 1f) * roomPivot.X,
+            (inverseRoomScale.Y - 1f) * roomPivot.Y
+        );
+
+        container.Position = vanillaPosition - pivotShift;
+        Log.Debug($"[UiScale] Ancient background compensated: {container.Name} " +
+                  $"roomScale={roomScale} vanillaPos={vanillaPosition} compensatedPos={container.Position}");
     }
 
     // ── Merchant SlotsContainer (carpet) scaling ──
@@ -478,6 +553,52 @@ internal static class UiScaleService
         }
         catch { /* node not found */ }
         return null;
+    }
+
+    private static NEventRoom? FindEventRoomAncestor(Node start)
+    {
+        Node? current = start;
+        while (current != null)
+        {
+            if (current is NEventRoom room && GodotObject.IsInstanceValid(room))
+                return room;
+            current = current.GetParent();
+        }
+        return null;
+    }
+
+    private static void ApplyAncientBackgroundCompensationForEventRoom(Node root)
+    {
+        if (!GodotObject.IsInstanceValid(root)) return;
+
+        if (root is NAncientBgContainer ancientBgContainer && GodotObject.IsInstanceValid(ancientBgContainer))
+            ApplyAncientBackgroundPositionCompensation(ancientBgContainer);
+
+        foreach (Node child in root.GetChildren())
+            ApplyAncientBackgroundCompensationForEventRoom(child);
+    }
+
+    private static void ClearAncientBackgroundCompensationTracking()
+    {
+        if (_ancientBgVanillaPositions.Count == 0) return;
+
+        var dead = new List<ulong>();
+        foreach (var kvp in _ancientBgVanillaPositions)
+        {
+            var id = kvp.Key;
+            var (container, vanillaPosition) = kvp.Value;
+            if (container == null || !GodotObject.IsInstanceValid(container))
+            {
+                dead.Add(id);
+                continue;
+            }
+
+            container.Position = vanillaPosition;
+            dead.Add(id);
+        }
+
+        foreach (var id in dead)
+            _ancientBgVanillaPositions.Remove(id);
     }
 
     // ── Room counter-scaling for non-combat rooms ──

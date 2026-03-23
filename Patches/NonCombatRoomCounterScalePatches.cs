@@ -1,6 +1,7 @@
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
+using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
 using TapTheSpire.Services;
 
@@ -47,13 +48,9 @@ internal static class MerchantRoomReadyCounterScalePatch
     }
 }
 
-// NEventRoom intentionally NOT counter-scaled.
-// NAncientBgContainer (Neow background etc.) computes its own Position/Scale
-// from its Size in OnWindowChange. Counter-scaling the room root from the
-// canvas center pivot shifts those computed positions, making the background
-// appear offset. Without counter-scale the background is slightly larger but
-// correctly positioned. Merchant/RestSite work because their BgContainers use
-// anchors_preset=8 (center-anchored), which is compatible with the canvas-center pivot.
+// NEventRoom uses the same room-root counter-scale as other non-combat rooms.
+// Ancient background compensation is handled separately via NAncientBgContainer
+// so only ancient event rooms are affected.
 [HarmonyPatch(typeof(NEventRoom), "_Ready")]
 internal static class EventRoomReadyCounterScalePatch
 {
@@ -64,6 +61,18 @@ internal static class EventRoomReadyCounterScalePatch
         UiScaleService.ApplyNonCombatRoomCounterScale(__instance);
     }
 }
+
+[HarmonyPatch(typeof(NAncientBgContainer), "OnWindowChange")]
+internal static class AncientBackgroundOnWindowChangeCompensationPatch
+{
+    [HarmonyPostfix]
+    private static void Postfix(NAncientBgContainer __instance)
+    {
+        if (!GodotObject.IsInstanceValid(__instance)) return;
+        UiScaleService.ApplyAncientBackgroundPositionCompensation(__instance, captureVanilla: true);
+    }
+}
+
 [HarmonyPatch(typeof(NRestSiteRoom), "_Ready")]
 internal static class RestSiteRoomReadyCounterScalePatch
 {
