@@ -62,6 +62,7 @@ internal partial class CombatTapService : Node
 
     // ── Global press-release tracking (for tap-away and creature taps) ──
     private bool _pressActive;
+    private bool _mousePressStartedOnCard;
     private bool _pressBecameDrag;
     private Vector2 _pressStartPosition;
     private ulong _pressStartTimeMs;
@@ -93,6 +94,7 @@ internal partial class CombatTapService : Node
     // ── Accessors ──
     public CardModel? ArmedCardModel => _armedCardModel;
     public NHandCardHolder? ArmedHolder => _armedHolder;
+    public bool MousePressStartedOnCard => _mousePressStartedOnCard;
 
     public static void EnsureInstalled()
     {
@@ -213,6 +215,14 @@ internal partial class CombatTapService : Node
     public void HandleInputEvent(InputEvent inputEvent)
     {
         bool swipeModeEnabled = TapTheSpireConfig.Current.EnableTapCombatSwipeTargeting;
+        if (inputEvent is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } mousePress)
+        {
+            var hand = NPlayerHand.Instance;
+            _mousePressStartedOnCard = !swipeModeEnabled &&
+                hand is { CurrentMode: NPlayerHand.Mode.Play, InCardPlay: false } &&
+                FindHandHolderAtPosition(mousePress.Position) is { CardModel: not null } holder &&
+                holder.Hitbox.IsVisibleInTree();
+        }
         if (swipeModeEnabled && _armedCardModel != null)
             DisarmCard();
 
@@ -762,6 +772,7 @@ internal partial class CombatTapService : Node
     public void Reset()
     {
         DisarmCard();
+        _mousePressStartedOnCard = false;
         _pressActive = false;
         _pressBecameDrag = false;
         _swipeGestureHoverHolder = null;

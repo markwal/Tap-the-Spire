@@ -5,6 +5,7 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using TapTheSpire.Config;
 using TapTheSpire.Services;
 
@@ -77,6 +78,28 @@ internal static class CombatTapCombatUiInputPatch
             return;
 
         CombatTapService.Instance?.HandleInputEvent(inputEvent);
+    }
+}
+
+// The card can leave the hand on press, exposing End Turn before release.
+// Suppress both pointer handlers so a card tap cannot start a hold or end the turn.
+[HarmonyPatch]
+internal static class CombatTapEndTurnPointerPatch
+{
+    private static IEnumerable<MethodBase> TargetMethods()
+    {
+        yield return AccessTools.Method(typeof(NClickableControl), "HandleMousePress");
+        yield return AccessTools.Method(typeof(NClickableControl), "HandleMouseRelease");
+    }
+
+    [HarmonyPrefix]
+    private static bool Prefix(NClickableControl __instance, InputEvent inputEvent)
+    {
+        return !(__instance is NEndTurnButton &&
+            inputEvent is InputEventMouseButton { ButtonIndex: MouseButton.Left } &&
+            TapTheSpireConfig.Current.EnableTapCombat &&
+            !TapTheSpireConfig.Current.EnableTapCombatSwipeTargeting &&
+            CombatTapService.Instance?.MousePressStartedOnCard == true);
     }
 }
 
